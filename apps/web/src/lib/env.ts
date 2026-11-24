@@ -1,6 +1,7 @@
+import { kitVersionSchema } from '@page-flow/shared';
 import { z } from 'zod';
 
-const schema = z.object({
+export const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_URL: z.url(),
   ROOT_DOMAIN: z.string().min(1),
@@ -12,11 +13,13 @@ const schema = z.object({
   GITHUB_WEBHOOK_SECRET: z.string().min(1),
   WORKSPACES_DIR: z.string().min(1),
   ASSETS_DIR: z.string().min(1),
+  /** Exact kit version pinned on every new project (D4); never `latest`. */
+  LP_KIT_VERSION: kitVersionSchema,
 });
 
-let cached: z.infer<typeof schema> | undefined;
+let cached: z.infer<typeof envSchema> | undefined;
 
 // Parsed on first use, not at import, so `next build` runs without secrets.
 export function env() {
-  return (cached ??= schema.parse(process.env));
+  return (cached ??= envSchema.parse(process.env));
 }
