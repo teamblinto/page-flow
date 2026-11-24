@@ -148,7 +148,12 @@ describe.skipIf(!url)('handleAssetProcess', () => {
     ['output that is not the claimed type', (p: string) => container(p, Buffer.from('<html>'))],
     [
       'a container failure',
-      () => fake.runOneShot.mockResolvedValue({ exitCode: 1, output: 'boom', stdout: '' }),
+      () =>
+        fake.runOneShot.mockResolvedValue({
+          exitCode: 1,
+          output: 'Secret Client Text',
+          stdout: 'Secret',
+        }),
     ],
     [
       'a timeout',
@@ -160,7 +165,7 @@ describe.skipIf(!url)('handleAssetProcess', () => {
         fake.runOneShot.mockResolvedValue({
           exitCode: 0,
           output: '',
-          stdout: '{"mime":"text/html"}',
+          stdout: '{"mime":"text/html","note":"Secret Client Text"}',
         }),
     ],
   ])('marks the asset failed on %s', async (_, arrange) => {
@@ -173,6 +178,8 @@ describe.skipIf(!url)('handleAssetProcess', () => {
       processedHash: null,
       processedMime: null,
     });
+    // Only fixed reasons and codes are logged, never container output.
+    expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls])).not.toMatch(/Secret/);
   });
 
   it('fails without running a container when the raw file or processed folder is missing', async () => {

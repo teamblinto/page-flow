@@ -132,6 +132,8 @@ test('processFile writes <sha256>.<ext> and is idempotent', async () => {
     const out = path.join(dir, 'out');
     await mkdir(out);
     const first = await processFile(src, out);
+    // A killed earlier run left a partial temp file; the retry replaces it and leaves only the final file.
+    await writeFile(path.join(out, `.partial-${first.hash}.png`), 'trunc');
     assert.deepEqual(await processFile(src, out), first);
     assert.deepEqual(Object.keys(first), ['hash', 'mime', 'width', 'height']);
     assert.deepEqual(await readdir(out), [`${first.hash}.png`]);

@@ -2,7 +2,7 @@
 // Usage: intake.mjs parse <assetId>:<pdf|docx|image> ...  (each file is mounted at /in/<assetId>)
 //        intake.mjs process  (raw image at /in/source, output written to /out, the only writable mount)
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import mammoth from 'mammoth';
 import sharp from 'sharp';
@@ -100,10 +100,12 @@ export async function processFile(file, outDir) {
   } catch (err) {
     throw new Error(`could not process image: ${String(err?.message ?? err).slice(0, 200)}`);
   }
-  // Same bytes give the same name, so a retried job finds its earlier output.
-  await writeFile(path.join(outDir, `${r.hash}.${r.ext}`), r.data, { flag: 'wx' }).catch((err) => {
-    if (err.code !== 'EEXIST') throw err;
-  });
+  // Write then rename, so a killed container never leaves a partial final file. The temp name is
+  // fixed per output, so a retry overwrites any leftover; same bytes give the same final name.
+  const name = `${r.hash}.${r.ext}`;
+  const tmp = path.join(outDir, `.partial-${name}`);
+  await writeFile(tmp, r.data);
+  await rename(tmp, path.join(outDir, name));
   return { hash: r.hash, mime: r.mime, width: r.width, height: r.height };
 }
 

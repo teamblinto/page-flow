@@ -5,7 +5,7 @@ const has = (b: Buffer, sig: number[] | string, offset = 0) => {
 
 // Optional BOM (\s matches it), XML declaration, comments and doctype, then the <svg> root element.
 const SVG_START =
-  /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>[]*(\[[\s\S]*?\])?\s*>\s*)*<svg[\s/>]/i;
+  /^\s*(<\?xml[^>]*>\s*)?(<!--(?:(?!-->)[\s\S])*-->\s*|<!DOCTYPE[^>[]*(\[[^\]]*\])?\s*>\s*)*<svg[\s/>]/i;
 
 /**
  * Type from magic bytes only; the claimed content type and file name are ignored.
@@ -25,6 +25,7 @@ export function sniff(b: Buffer): { ext: string; mime: string } | null {
       mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     };
   }
+  // Prefix capped so the regex never sees a large input.
   if (SVG_START.test(b.subarray(0, 4096).toString('utf8')))
     return { ext: 'svg', mime: 'image/svg+xml' };
   return null;

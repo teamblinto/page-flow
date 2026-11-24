@@ -163,22 +163,33 @@ describe.skipIf(!url)('parseUploads', () => {
   it.each([
     [
       'a non-zero exit',
-      { exitCode: 1, output: 'could not read pdf upload', stdout: '' },
-      /exit 1.*could not read pdf upload/s,
+      { exitCode: 1, output: 'could not read pdf: Secret Client Text', stdout: '' },
+      /exit 1/,
     ],
-    ['a timeout', { exitCode: 124, output: '\n[timed out after 1 ms]', stdout: '' }, /timed out/],
-    ['oversize output', { exitCode: 137, output: '', stdout: null }, /larger than 1 MB/],
-    ['invalid JSON', { exitCode: 0, output: '', stdout: '[{' }, /not valid JSON/],
     [
-      'the wrong shape',
-      { exitCode: 0, output: '', stdout: '[{"assetId":"x"}]' },
+      'a timeout',
+      { exitCode: 124, output: 'Secret Client Text\n[timed out after 1 ms]', stdout: '' },
+      /timed out/,
+    ],
+    ['oversize output', { exitCode: 137, output: '', stdout: null }, /larger than 1 MB/],
+    [
+      'invalid JSON',
+      { exitCode: 0, output: '', stdout: '[{"text":"Secret Client Text"' },
       /invalid parse output/,
     ],
-  ])('fails with a message for %s', async (_, result, error) => {
+    [
+      'the wrong shape',
+      { exitCode: 0, output: '', stdout: '[{"assetId":"x","text":"Secret Client Text"}]' },
+      /invalid parse output/,
+    ],
+  ])('fails with a fixed message for %s, without document text', async (_, result, error) => {
     const projectId = await newProject();
     const a = await asset(projectId);
     fake.runOneShot.mockResolvedValue(result);
-    await expect(parseUploads(ctx, { projectId, assetIds: [a.id] })).rejects.toThrow(error);
+    const err = await parseUploads(ctx, { projectId, assetIds: [a.id] }).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(error);
+    expect((err as Error).message).not.toMatch(/Secret/);
+    expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls])).not.toMatch(/Secret/);
   });
 
   it('rejects output for an asset that was not asked for', async () => {

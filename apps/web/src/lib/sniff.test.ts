@@ -26,6 +26,18 @@ describe('sniff', () => {
     expect(sniff(Buffer.concat([bom, prolog]))?.ext).toBe('svg');
   });
 
+  it('does not backtrack exponentially on repeated comments', () => {
+    for (const tail of ['<html>', '<svg>']) {
+      const input = Buffer.from(`${'<!---->'.repeat(500)}${tail}`);
+      const start = performance.now();
+      const type = sniff(input);
+      expect(performance.now() - start).toBeLessThan(50);
+      expect(type?.ext ?? null).toBe(tail === '<svg>' ? 'svg' : null);
+    }
+    const doctype = Buffer.from(`<!DOCTYPE svg [${'<!ENTITY a "b">'.repeat(200)}]><svg>`);
+    expect(sniff(doctype)?.ext).toBe('svg');
+  });
+
   it('never types a PNG with an appended HTML payload as text/html', () => {
     const polyglot = Buffer.concat([
       Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

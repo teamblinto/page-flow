@@ -67,7 +67,7 @@ export async function parseUploads(
     readOnlyBinds.push([await rawHostPath(projectId, a), `/in/${id}`]);
   }
 
-  const { exitCode, output, stdout } = await runOneShot({
+  const { exitCode, stdout } = await runOneShot({
     projectId,
     image: env.INTAKE_IMAGE,
     cmd,
@@ -76,19 +76,22 @@ export async function parseUploads(
     timeoutMs: PARSE_TIMEOUT_MS,
     maxStdoutBytes: MAX_STDOUT,
   });
-  if (exitCode === 124) {
-    throw new Error(`Reading the uploads timed out after ${PARSE_TIMEOUT_MS / 1000} s.`);
-  }
-  if (stdout === null) throw new Error('Text extracted from the uploads is larger than 1 MB.');
-  if (exitCode !== 0) {
-    throw new Error(`Reading the uploads failed (exit ${exitCode}): ${output.trim().slice(-1000)}`);
-  }
+  // Parser stderr/stdout can quote document content, so errors carry fixed text and only codes are logged.
+  const fail = (reason: string, message: string) => {
+    ctx.log.warn({ projectId, exitCode, reason }, 'upload parse failed');
+    return new Error(message);
+  };
+  if (exitCode === 124)
+    throw fail('timeout', `Reading the uploads timed out after ${PARSE_TIMEOUT_MS / 1000} s.`);
+  if (stdout === null)
+    throw fail('too_large', 'Text extracted from the uploads is larger than 1 MB.');
+  if (exitCode !== 0) throw fail('exit', `Reading the uploads failed (exit ${exitCode}).`);
 
   let json: unknown;
   try {
     json = JSON.parse(stdout);
   } catch {
-    throw new Error('Reading the uploads failed: parser output is not valid JSON.');
+    json = undefined;
   }
   const docs = z.array(parsedDocSchema).safeParse(json);
   if (
@@ -96,7 +99,7 @@ export async function parseUploads(
     docs.data.length !== ids.length ||
     docs.data.some((d, i) => d.assetId !== ids[i])
   ) {
-    throw new Error('Reading the uploads failed: invalid parse output.');
+    throw fail('invalid_output', 'Reading the uploads failed: invalid parse output.');
   }
   ctx.log.info({ projectId, count: docs.data.length }, 'uploads parsed');
   return docs.data;
