@@ -119,6 +119,18 @@ describe.skipIf(!url)('version helpers', () => {
     });
   });
 
+  it('rejects text files under public/assets/', async () => {
+    const projectId = await newProject();
+    await expect(
+      createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map([['public/assets/x.svg', '<svg/>']]),
+      }),
+    ).rejects.toThrow(/public\/assets\//);
+    expect(await db.select().from(versions).where(eq(versions.projectId, projectId))).toEqual([]);
+  });
+
   it('throws on a project mismatch', async () => {
     const projectId = await newProject();
     const otherId = await newProject();

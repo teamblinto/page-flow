@@ -87,7 +87,7 @@ export function appendRunEvent(db, runId, event: RunEvent): Promise<number>; // 
 export function audit(db, { actorId, action, projectId?, data? }): Promise<void>;
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
 // sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
-// project_state.base_version_id and dirty = false. Throws if the project does not exist.
+// project_state.base_version_id and dirty = false. Throws if the project does not exist or a files key is under public/assets/.
 export function createVersion(db, { projectId, files: Map<string, string>, removed?: string[], source: VersionSource,
   summary: string, authorId: string | null }): Promise<{ id: string; number: number }>;
 // Source files from file_contents; manifest paths under public/assets/ are returned in assets (contents live in ASSETS_DIR).

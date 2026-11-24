@@ -19,6 +19,14 @@ export async function createVersion(
     authorId: string | null;
   },
 ): Promise<{ id: string; number: number }> {
+  // Asset contents live in ASSETS_DIR, so text stored here would be dropped by readVersionFiles.
+  for (const p of opts.files.keys()) {
+    if (p.startsWith(ASSETS_PREFIX)) {
+      throw new Error(
+        `createVersion: ${p} is under ${ASSETS_PREFIX}; assets cannot be stored as text files`,
+      );
+    }
+  }
   return db.transaction(async (tx) => {
     // The row lock serialises writers, so the latest version is a safe parent.
     const [project] = await tx
