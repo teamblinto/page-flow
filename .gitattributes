@@ -1,0 +1,2 @@
+# Prettier and the Linux images expect LF; stops core.autocrlf=true checkouts from failing prettier --check.
+* text=auto eol=lf
