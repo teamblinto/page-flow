@@ -111,7 +111,10 @@ export async function handleRun(
     }
     await finish('succeeded');
   } catch (err) {
-    log.error({ err, runId }, 'run failed');
+    // Intake errors can carry client material (prompt, parser output); log the name only.
+    if (run.kind === 'intake')
+      log.error({ runId, name: err instanceof Error ? err.name : typeof err }, 'run failed');
+    else log.error({ err, runId }, 'run failed');
     // Intake writes no workspace files, so there is nothing to restore.
     if (run.kind !== 'intake')
       await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch((e: unknown) =>

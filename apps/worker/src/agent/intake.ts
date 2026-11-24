@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+  APICallError,
   generateText,
   NoObjectGeneratedError,
   Output,
@@ -100,6 +101,25 @@ async function readImages(ctx: Ctx, projectId: string, docs: ParsedDoc[]) {
   );
 }
 
+/** Drops asset ids the model wrote that are not `ready` assets of this project. */
+async function keepReadyAssets(ctx: Ctx, projectId: string, brief: PageBrief): Promise<PageBrief> {
+  const ids = [...brief.assetIds, ...(brief.brand?.logoAssetId ? [brief.brand.logoAssetId] : [])];
+  if (!ids.length) return brief;
+  const rows = await ctx.db
+    .select({ id: assets.id })
+    .from(assets)
+    .where(
+      and(eq(assets.projectId, projectId), eq(assets.status, 'ready'), inArray(assets.id, ids)),
+    );
+  const ready = new Set(rows.map((r) => r.id));
+  const out = { ...brief, assetIds: brief.assetIds.filter((id) => ready.has(id)) };
+  if (out.brand?.logoAssetId && !ready.has(out.brand.logoAssetId)) {
+    const { logoAssetId: _, ...brand } = out.brand;
+    out.brand = brand;
+  }
+  return out;
+}
+
 /**
  * Intake run: client text and uploads to a new Page Brief revision through one structured-output
  * call with no tools, repaired with the validation errors at most MAX_REPAIRS times.
@@ -122,7 +142,7 @@ export async function runIntake(opts: {
     : [];
   const images = await readImages(ctx, run.projectId, docs);
   const [current] = await db
-    .select({ content: briefs.content })
+    .select({ content: briefs.content, revision: briefs.revision })
     .from(briefs)
     .where(eq(briefs.projectId, run.projectId))
     .orderBy(desc(briefs.revision))
@@ -173,7 +193,15 @@ export async function runIntake(opts: {
     } catch (err) {
       if (signal.aborted)
         throw new Error('run stopped: time limit reached or worker shutting down');
-      if (!NoObjectGeneratedError.isInstance(err)) throw err;
+      if (!NoObjectGeneratedError.isInstance(err)) {
+        // Provider errors hold the request body (the whole prompt); keep only name and status.
+        const status = APICallError.isInstance(err) ? err.statusCode : undefined;
+        ctx.log.warn(
+          { runId: run.id, name: (err as Error).name, status },
+          'intake model call failed',
+        );
+        throw new Error(`model call failed (${status ?? 'no status'})`);
+      }
       text = err.text;
       usage = err.usage;
     }
@@ -193,13 +221,16 @@ export async function runIntake(opts: {
       await emit({ type: 'check_result', ok: true, errors: [] });
       const saved = await appendBriefRevision(db, {
         projectId: run.projectId,
-        content: brief,
+        content: await keepReadyAssets(ctx, run.projectId, brief),
         createdBy: run.createdBy,
+        // A user edit saved during intake takes this number first, so the insert fails instead of overwriting it.
+        revision: (current?.revision ?? 0) + 1,
       }).catch((err: unknown) => {
         const code = (err as { cause?: { code?: string } }).cause?.code;
-        if (code === '23505')
-          throw new Error('The brief changed while intake ran. Start intake again.');
-        throw err;
+        if (code === '23505') throw new Error('The brief changed during intake; run intake again.');
+        // Query errors quote their params, which hold the brief.
+        ctx.log.error({ runId: run.id, name: (err as Error).name, code }, 'brief insert failed');
+        throw new Error('Saving the brief failed.');
       });
       ctx.log.info(
         { runId: run.id, revision: saved.revision, attempt, tokens, cost },

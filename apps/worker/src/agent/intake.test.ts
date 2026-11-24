@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -254,5 +255,129 @@ describe.skipIf(!url)('intake run', () => {
     expect(run.status).toBe('succeeded');
     expect(JSON.stringify(events)).not.toContain(SECRET);
     expect(JSON.stringify([log.info.mock.calls, log.error.mock.calls])).not.toContain(SECRET);
+  });
+
+  it('drops asset ids that are not ready assets of this project', async () => {
+    const { projectId, runId } = await newRun({ text: 'x' });
+    const [other] = await db
+      .insert(projects)
+      .values({
+        slug: `io-${randomUUID().slice(0, 8)}`,
+        name: 'O',
+        ownerId: userId,
+        kitVersion: '0.0.0',
+      })
+      .returning();
+    const mk = async (pid: string) => {
+      const hash = randomUUID().replaceAll('-', '').repeat(2);
+      const [a] = await db
+        .insert(assets)
+        .values({
+          projectId: pid,
+          hash,
+          size: 1,
+          mime: 'application/pdf',
+          filename: 'b.pdf',
+          path: `raw/${pid}/${hash}.pdf`,
+          status: 'ready',
+        })
+        .returning();
+      return a!.id;
+    };
+    const own = await mk(projectId);
+    const foreign = await mk(other!.id);
+    const madeUp = randomUUID();
+    useModel(
+      answer({ ...validBrief, assetIds: [own, foreign, madeUp], brand: { logoAssetId: madeUp } }),
+    );
+
+    await go(runId);
+
+    const { run, revisions } = await result(projectId, runId);
+    expect(run.status).toBe('succeeded');
+    const content = revisions[0]!.content as { assetIds: string[]; brand: object };
+    expect(content.assetIds).toEqual([own]);
+    expect(content.brand).not.toHaveProperty('logoAssetId');
+  });
+
+  it('keeps a ready logo asset of this project', async () => {
+    const { projectId, runId } = await newRun({ text: 'x' });
+    const hash = randomUUID().replaceAll('-', '').repeat(2);
+    const [logo] = await db
+      .insert(assets)
+      .values({
+        projectId,
+        hash,
+        size: 1,
+        mime: 'image/png',
+        filename: 'l.png',
+        path: `raw/${projectId}/${hash}.png`,
+        status: 'ready',
+      })
+      .returning();
+    useModel(answer({ ...validBrief, brand: { logoAssetId: logo!.id } }));
+
+    await go(runId);
+
+    const { revisions } = await result(projectId, runId);
+    expect(revisions[0]!.content).toMatchObject({ brand: { logoAssetId: logo!.id } });
+  });
+
+  it('maps a provider error to a fixed message and keeps the prompt out of logs and events', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async (opts) => {
+        throw new APICallError({
+          message: `upstream echoed ${SECRET}`,
+          url: 'https://api.example/v1/messages',
+          requestBodyValues: opts.prompt,
+          statusCode: 400,
+          responseBody: `bad request ${SECRET}`,
+          isRetryable: false,
+        });
+      },
+    });
+    fake.resolveModel.mockResolvedValue({ record, model });
+    const { projectId, runId } = await newRun({ text: `Acme ${SECRET}` });
+
+    await go(runId);
+
+    const { run, events } = await result(projectId, runId);
+    expect(run.status).toBe('failed');
+    expect(run.error).toBe('model call failed (400)');
+    expect(events).toContainEqual({ type: 'error', message: 'model call failed (400)' });
+    expect(JSON.stringify(events)).not.toContain(SECRET);
+    const logs = JSON.stringify([log.info.mock.calls, log.warn.mock.calls, log.error.mock.calls]);
+    expect(logs).not.toContain(SECRET);
+    expect(logs).not.toContain('Client material');
+    expect(log.warn).toHaveBeenCalledWith(
+      { runId, name: 'AI_APICallError', status: 400 },
+      'intake model call failed',
+    );
+  });
+
+  it('fails without overwriting when the brief is edited during intake', async () => {
+    const { projectId, runId } = await newRun({ text: 'x' });
+    const userEdit = { ...validBrief, businessName: 'User edit' };
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        await db
+          .insert(briefs)
+          .values({ projectId, revision: 1, content: userEdit, createdBy: userId });
+        return answer(validBrief);
+      },
+    });
+    fake.resolveModel.mockResolvedValue({ record, model });
+
+    await go(runId);
+
+    const { run, events, revisions } = await result(projectId, runId);
+    expect(run.status).toBe('failed');
+    expect(run.error).toBe('The brief changed during intake; run intake again.');
+    expect(events).toContainEqual({
+      type: 'error',
+      message: 'The brief changed during intake; run intake again.',
+    });
+    expect(revisions).toHaveLength(1);
+    expect(revisions[0]!.content).toMatchObject({ businessName: 'User edit' });
   });
 });
