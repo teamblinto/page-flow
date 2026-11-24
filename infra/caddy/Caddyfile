@@ -1,0 +1,23 @@
+# Changing DNS provider: rebuild with DNS_PROVIDER and edit the `dns` lines below.
+{
+	email admin@{$ROOT_DOMAIN}
+}
+
+(wildcard_tls) {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+}
+
+app.{$ROOT_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy web:3000
+}
+
+# reverse_proxy passes the original Host header through by default; the gateway routes on it.
+*.dev.{$ROOT_DOMAIN}, *.preview.{$ROOT_DOMAIN} {
+	import wildcard_tls
+	encode zstd gzip
+	reverse_proxy preview-gateway:8080
+}

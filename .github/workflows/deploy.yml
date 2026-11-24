@@ -1,0 +1,41 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build images
+        run: |
+          for t in web worker preview-gateway migrate; do
+            docker buildx build --load --target "$t" -t "page-flow/$t:latest" .
+          done
+          docker buildx build --load -t page-flow/caddy:latest infra/caddy
+          docker buildx build --load -t lp-runtime:latest infra/lp-runtime
+          docker save page-flow/web page-flow/worker page-flow/preview-gateway page-flow/migrate \
+            page-flow/caddy lp-runtime | gzip > images.tar.gz
+
+      - name: Copy to VPS
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+        run: |
+          install -m 600 /dev/null ~/.ssh_key && printf '%s\n' "$SSH_KEY" > ~/.ssh_key
+          SSH="ssh -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
+          SCP="scp -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
+          $SSH "$TARGET" 'mkdir -p /srv/page-flow/infra/backup'
+          $SCP images.tar.gz compose.yaml "$TARGET:/srv/page-flow/"
+          $SCP infra/backup/backup.sh "$TARGET:/srv/page-flow/infra/backup/"
+          $SSH "$TARGET" 'set -e; cd /srv/page-flow
+            gunzip -c images.tar.gz | docker load && rm images.tar.gz
+            docker compose run --rm migrate
+            docker compose up -d --no-build --remove-orphans
+            docker image prune -f'

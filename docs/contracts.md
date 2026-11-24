@@ -1,0 +1,132 @@
+# Internal contracts
+
+Names every package and app agrees on. `docs/architecture.md` is the source of truth for _why_; this file pins _what_.
+
+## Layout
+
+```
+apps/web               Next.js 16 App Router: UI + REST API under /api (port 3000)
+apps/worker            Plain Node process: pg-boss jobs, agent runs, Docker control, alerts
+apps/preview-gateway   node:http server: access checks, static previews, dev-server proxy (port 8080)
+packages/shared        Zod schemas, constants, token helpers (no I/O except node:crypto)
+packages/db            Drizzle schema, client, migrations, scoped helpers
+infra/                 Caddy, lp-runtime image, backup script
+compose.yaml           The whole platform
+Dockerfile             One multi-stage file; targets: web, worker, preview-gateway, migrate
+```
+
+Packages build with `tsc` to `dist/` (ESM, NodeNext). Import them as `@page-flow/shared` and `@page-flow/db`. TypeScript is pinned to 6.0.x (7.x has no JS API, which typescript-eslint, drizzle-kit and Next need). ESLint is pinned to 9.x (eslint-config-next plugins do not support 10 yet).
+
+## @page-flow/shared
+
+```ts
+export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit'] as const;                        // type RunKind
+export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;    // type RunStatus
+export const MODEL_ROLES = ['fast', 'vision', 'planner', 'coder'] as const;                     // type ModelRole
+export const PROJECT_ROLES = ['viewer', 'member', 'admin'] as const;                            // ascending; type ProjectRole
+export const VERSION_SOURCES = ['generate', 'ai_run', 'manual', 'restore'] as const;            // type VersionSource
+
+export const runEventSchema; // z.discriminatedUnion('type', ...)
+//   status          { status: RunStatus }
+//   text_delta      { delta: string }
+//   tool_call       { toolCallId: string; name: string; input: unknown }
+//   tool_result     { toolCallId: string; output: unknown; isError?: boolean }
+//   file_diff       { path: string; diff: string }
+//   check_result    { ok: boolean; errors: string[] }
+//   version_created { versionId: string; number: number }
+//   error           { message: string }
+//   done            {}
+export type RunEvent;
+
+export const JOBS = {
+  run: 'run',                      // { runId: string }
+  sandboxStart: 'sandbox-start',   // { projectId: string }
+  previewBuild: 'preview-build',   // { projectId: string; versionId: string }
+  githubSync: 'github-sync',       // { projectId: string }
+  repoCreate: 'repo-create',       // { projectId: string }
+  alerts: 'alerts',                // cron, {}
+} as const;
+export type JobName = (typeof JOBS)[keyof typeof JOBS];
+export type JobPayloads; // { 'run': { runId: string }; 'sandbox-start': { projectId: string }; ... } keyed by JOBS values
+
+export const RUN_EVENTS_CHANNEL = 'run_events';  // pg NOTIFY payload: JSON { runId, seq }
+
+export const SLUG_REGEX;   // lowercase a-z0-9 and single hyphens, 1-40 chars, no leading/trailing '-', no '--'
+export function parsePreviewHost(host: string, rootDomain: string):
+  | { kind: 'dev'; slug: string }
+  | { kind: 'preview'; slug: string; version: number | null }   // <slug>--v42.preview.<root> → version 42
+  | null;                                                       // strips :port, case-insensitive
+
+export const PREVIEW_COOKIE = 'pf_preview';
+export const PREVIEW_TOKEN_PARAM = 'pf_token';   // team-member token from /api/preview-auth
+export const SHARE_TOKEN_PARAM = 'pf_share';     // client share link token
+export type PreviewTokenPayload = { slug: string; sub: string; exp: number /* unix seconds */ };
+export function signPreviewToken(p: PreviewTokenPayload, secret: string): string;   // base64url(json).base64url(HMAC-SHA256)
+export function verifyPreviewToken(token: string, secret: string, nowSec?: number): PreviewTokenPayload | null; // timing-safe
+export function hashToken(token: string): string;  // sha256 hex, stored in share_links.token_hash
+export function newOpaqueToken(): string;          // 32 random bytes, base64url
+```
+
+## @page-flow/db
+
+```ts
+export function createDb(connectionString: string): { db: Db; pool: pg.Pool };  // drizzle node-postgres with schema
+export type Db;
+export * from './schema';   // tables below + Better Auth tables: user, session, account, verification
+// tables: projects, projectMembers, projectState, assets, briefs, pageSpecs, messages,
+//         runs, llmCalls, runEvents, versions, fileContents, githubRepos, deployments,
+//         shareLinks, aiModels, modelRoles, auditLog
+export class AccessDeniedError extends Error {}
+export function getProjectRole(db, projectId, userId): Promise<ProjectRole | null>;
+export function assertProjectAccess(db, { projectId, userId, minRole }): Promise<ProjectRole>; // throws AccessDeniedError
+export function acquireProjectLease(db, { projectId, writer, ttlMs }): Promise<boolean>;
+export function releaseProjectLease(db, { projectId, writer }): Promise<void>;
+export function appendRunEvent(db, runId, event: RunEvent): Promise<number>; // next seq + pg_notify in one tx, returns seq
+export function audit(db, { actorId, action, projectId?, data? }): Promise<void>;
+```
+
+IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
+Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
+
+## Environment variables
+
+| Name                                                    | Used by                       | Example                                                               |
+| ------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------- |
+| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                      |
+| `ROOT_DOMAIN`                                           | all                           | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`              |
+| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                             |
+| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                      |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                               |
+| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; sign-ins from other domains are refused                |
+| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                      |
+| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                       |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        |                                                                       |
+| `ANTHROPIC_API_KEY`                                     | worker only                   |                                                                       |
+| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                             |
+| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                        |
+| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers |
+| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                       |
+| `ASSETS_DIR`                                            | web                           | `/srv/assets`                                                         |
+| `LP_RUNTIME_IMAGE`                                      | worker                        | `lp-runtime:latest`                                                   |
+| `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                  |
+| `MAX_DEV_CONTAINERS`                                    | worker                        | `2`                                                                   |
+| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                              |
+| `PORT`                                                  | web 3000, gateway 8080        |                                                                       |
+
+Each app parses its own env with Zod at startup and fails fast.
+
+## Filesystem and container conventions
+
+- Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).
+- Preview builds: `${PREVIEWS_DIR}/<slug>/<versionNumber>/` and a `current` symlink to the latest.
+- Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
+- Container labels: `page-flow.project=<projectId>`, `page-flow.slug=<slug>`, `page-flow.kind=dev|oneshot`.
+- Caddy: `app.<root>` → `web:3000`; `*.dev.<root>` and `*.preview.<root>` → `preview-gateway:8080`.
+
+## Preview access flow
+
+1. Gateway gets a request for a private host without a valid `pf_preview` cookie → 302 to `${APP_URL}/api/preview-auth?host=<host>&path=<path>`.
+2. Web checks the session and the user's membership in the project with that slug, then 302s to `https://<host><path>?pf_token=<signed token, 5 min>`.
+3. Gateway verifies the token, sets a host-only `pf_preview` cookie (`Secure; HttpOnly; SameSite=None; Path=/`, so it works in the builder iframe), and 302s to the URL without the token.
+4. Client share links: `?pf_share=<opaque token>`; the gateway looks up `share_links.token_hash`, checks project, `revoked_at` and `expires_at`, then sets the same cookie (signed by the gateway, `sub = share:<linkId>`).
+5. Public previews (`projects.preview_public = true`) skip the check. Dev hosts are always private.

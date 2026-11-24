@@ -1,0 +1,266 @@
+# AI Landing Page Builder: architecture for the 8 GB VPS
+
+Nov 24, 2026 · @WebTeam
+
+One Docker Compose stack on the existing VPS: Caddy, a Next.js web app, one worker, a small preview gateway and Postgres. On 8 GB shared with other projects it supports two live previews at a time and one build at a time; everything else waits in a queue.
+
+## System architecture
+
+&#91;embedded content: system architecture · 7 services on one VPS, 4 outside services\]
+
+All traffic enters through Caddy. Web and worker share nothing but Postgres. Only the worker can reach Docker, and only web and worker call anything outside the VPS.
+
+## Services and RAM budget
+
+The limits add up to about 6.1 GB, which leaves about 1.9 GB for file cache and spikes. These are starting limits and my estimates; measure them in week 1.
+
+| Service                                    | Job                                                        | Memory limit    |
+| ------------------------------------------ | ---------------------------------------------------------- | --------------- |
+| OS, Docker and the existing small projects | Already on the box                                         | 1.5 GB reserved |
+| `caddy`                                    | TLS and routing for `app.`, `*.dev.` and `*.preview.`      | 100 MB          |
+| `web`                                      | Next.js builder UI and REST API                            | 400 MB          |
+| `worker`                                   | Agent runs, GitHub sync, container control, alerts         | 700 MB          |
+| `preview-gateway`                          | Access checks, static previews, proxy to dev servers       | 150 MB          |
+| `postgres`                                 | Data, job queue, run events, source files of every version | 1 GB            |
+| `docker-proxy`                             | Docker API, reachable by the worker only                   | 50 MB           |
+| Dev containers                             | Vite dev server only, one per open project, **2 at most**  | 2 × 512 MB      |
+| Check and build slot                       | `tsc`, ESLint, build and prerender, **1 at a time**        | 1.2 GB          |
+
+What the cap means for the team: two people get a live preview at once. A third sees the last built preview and can still send chat edits, which queue. If that hurts, the fix is a 16 GB plan, not a redesign.
+
+## Technology stack
+
+TypeScript end to end, every part open source and self-hosted. The only bills are the VPS and AI API usage.
+
+| Layer               | Choice                                                                | Why                                                          |
+| ------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Language            | TypeScript (strict)                                                   | One language for UI, agent, AST tooling and generated code   |
+| Web app             | Next.js (App Router), React, Tailwind, shadcn/ui                      | One deployable for UI and API                                |
+| Worker              | Plain Node process in the same repo                                   | Long agent runs with no timeouts                             |
+| Database            | Postgres with Drizzle                                                 | Relational data plus JSONB for briefs and manifests          |
+| Queue and streaming | pg-boss; `LISTEN/NOTIFY` feeding SSE                                  | No Redis or broker to run                                    |
+| Proxy and TLS       | Caddy, two wildcard certificates by DNS challenge                     | Short config; no certificate per project                     |
+| Sandboxes           | Docker (runc) from our own `lp-runtime` image, through a socket proxy | Already on the box; same toolchain as the production build   |
+| Auth                | Better Auth with Google Workspace sign-in, audience set to Internal   | Free; Google refuses outside accounts                        |
+| AI access           | Vercel AI SDK plus a model registry                                   | One interface for Claude, OpenAI, Gemini and DeepSeek        |
+| Code edits          | `@babel/parser` and `recast`, then Prettier                           | Edits keep formatting, so diffs stay small                   |
+| File intake         | `unpdf`, `mammoth`, `sharp`, run inside a sandbox container           | Untrusted files never touch the worker                       |
+| Generated sites     | React, TypeScript, Vite, Tailwind, `lp-kit`; static HTML by prerender | One stack means one prompt set, one editor bridge, one image |
+| Build and deploy    | GitHub Actions builds images; loaded over SSH; `docker compose up`    | No registry, no builds on the VPS                            |
+| Backups and alerts  | `pg_dump` and restic to Google Drive; worker cron to Google Chat      | Off-box at no new cost                                       |
+
+## How it works
+
+1. **Brief.** The user pastes text or uploads files. Files are parsed in a one-shot container with no network and no secrets, and become a structured Page Brief.
+2. **Plan.** The AI picks sections from the `lp-kit` catalogue, then fills each section's props in a small call of its own. The user approves the plan.
+3. **Generate.** A template engine, not a model, writes the page file from the approved plan.
+4. **Preview and edit.** A hardened container runs Vite for the open project. Chat edits and click edits change the same files through the same AST code. One writer per project at a time.
+5. **Check.** Prop-only edits are validated against the component schema. Free-form edits also run `tsc` and ESLint in the build slot.
+6. **Version.** A passing change becomes one version in Postgres, then one GitHub commit and one static build served at `<slug>.preview.<domain>`.
+
+**Decisions**
+
+- **Kit first.** Each Figma section is coded once into `lp-kit`, and the kit ships its own catalogue per version. The AI composes and writes copy; it does not translate Figma.
+- **One output stack.** React, TypeScript, Vite and Tailwind, prerendered to static HTML.
+- **Postgres owns versions; GitHub is an outbound mirror.** One sync job per project pushes pending versions in order. Developers work on branches.
+- **Previews are folders on disk** behind wildcard certificates. Private by default; clients get revocable share links.
+- **AI through the Vercel AI SDK and a model registry.** One model per role, Claude first. A failed run can be retried on another model; it never switches provider mid-run.
+- **Plain Docker (runc) with hardening**, not gVisor: non-root, read-only root, no capabilities, no network, memory and process caps.
+
+## Chat edit flow
+
+&#91;embedded content: chat edit flow · 7 steps, 1 decision, 1 repair loop\]
+
+If the checks still fail after three repairs, the workspace is restored to the last version and the user is told what failed. The GitHub commit and the preview build are separate retried jobs, so a GitHub outage only delays the sync badge. A click edit takes the same path from "Save version" onward.
+
+## Figma-to-code pipeline
+
+&#91;embedded content: Figma-to-code pipeline · two lanes joined by the catalogue\]
+
+The catalogue is the hand-off: the top lane fills it slowly and carefully, and the bottom lane reads it on every project.
+
+**Once per component**
+
+- Designers follow fixed Figma conventions: auto layout, variables, component properties, and each section drawn at desktop and mobile.
+- A developer turns a section into an `lp-kit` component with AI help, writes its prop schema in Zod (with limits such as maximum headline length) and reviews the result.
+- Visual tests render every variant with long, short and missing content. They run in GitHub Actions, not on the VPS.
+- Design tokens are exported by a small Figma plugin, because the Variables REST API is Enterprise-only. They compile to one theme file.
+- Each kit release ships its catalogue: name, when to use the component, prop schema and example props.
+
+**Once per project**
+
+- The planner reads the catalogue of the project's pinned kit version. It picks the sections first, then fills each section's props in a separate small call.
+- Zod validates every section. Brand colours map onto tokens only, and contrast is checked in code.
+- After generation the TSX files are the source of truth. Chat edits, click edits and developers all work on the same files.
+
+## AI agent
+
+One agent loop with a fixed toolset. Jobs differ only in prompt, tools and model role, so every run is a single trace.
+
+| Run        | Trigger                                       | Model role                              | Output                                                  |
+| ---------- | --------------------------------------------- | --------------------------------------- | ------------------------------------------------------- |
+| `intake`   | Files or text added                           | `fast`, `vision` for images             | Page Brief                                              |
+| `plan`     | User clicks Plan                              | `planner`                               | Section list, then props per section, awaiting approval |
+| `generate` | Plan approved                                 | None; a template engine writes the code | First version                                           |
+| `edit`     | Chat message, or Ask AI on a selected element | `coder`                                 | File changes, new version                               |
+
+**Tools**
+
+- Read: `read_file`, `get_catalog`, `get_component`, `list_assets`.
+- Structured edits, preferred: `add_section`, `update_props`, `remove_section`, `move_section`, `set_theme_tokens`. They use the same AST code as the visual editor, so they cannot produce broken JSX.
+- Free-form edits: `edit_file` with an exact, unique match; `create_file` only under `src/sections/custom/`.
+- Control: `run_checks`, `finish`.
+
+**Guardrails, enforced in code:** no shell and no network tool; a path allow-list (no `package.json`, configs or CI files); 12 steps per run; 3 repair attempts; token, cost and time budgets per run; a daily budget per user.
+
+**Context, most stable first so provider caching can reuse the prefix:** system rules; the catalogue of the project's pinned kit version; project summary (brief, theme tokens, file tree, standing notes); the files in play and the selected element; the last 6 turns plus a rolling summary; the latest check errors. There is no vector database; projects are tens of files.
+
+**Providers**
+
+- `ai_models` holds provider, model id, capabilities, prices and shutdown date. `model_roles` maps each role to one model.
+- Claude is wired first. A second provider is smoke-tested in CI from the start so the gateway stays provider-neutral.
+- OpenAI means its current coding model through the Responses API. DeepSeek serves text roles only; it has no image input.
+- A model is enabled for a role only after it passes the eval set (golden briefs and scripted edits; build pass rate, schema validity, steps, cost, latency).
+- On errors, retry the same provider. Switching provider restarts the run from the base version.
+- Every model call is logged in `llm_calls` with tokens, cost and latency.
+
+## Live preview and visual editor
+
+The preview is a real Vite dev server in a container; the visual editor maps a clicked element back to its place in the source and edits it through the AST.
+
+**Live preview**
+
+- Opening a project starts a container from `lp-runtime:<kit-version>` with every dependency baked in. The project's workspace folder is bind-mounted and the container runs Vite only.
+- Web and worker write project files into the workspace; Vite hot-reloads the change.
+- A container stops after 10 minutes idle. At the cap of 2, the least recently used one is stopped. Containers carry Docker labels, so a restarted worker can rebuild its view of them.
+- `<slug>.dev.<domain>` goes from Caddy to the gateway, which checks a short-lived token, sets a host-only cookie and proxies HTTP and the hot-reload WebSocket.
+- The iframe runs on a different origin from the builder and talks to it only by `postMessage` with origin checks. Desktop, tablet and mobile are iframe widths.
+- No free slot: the builder shows the last built preview, and chat edits queue.
+
+**One writer, one draft**
+
+- A `project_state` row holds the base version, a dirty flag, the current writer and a lease. Web and worker both take it before writing.
+- Click edits collect in a server-owned draft that becomes one version after 30 seconds idle, on Save, or right before an AI run.
+- During an AI run the visual editor is read-only. After a crash the workspace is rebuilt from the last version.
+
+**Visual editor (Phase 2)**
+
+- A dev-only Vite plugin stamps each JSX element with its file, line and column. Kit components mark their editable parts with a prop path such as `cta.label` or `items.2.title`.
+- A click sends an operation (`setText`, `setProp`, `setAttr`) to the server, which finds the node with `recast`, checks it has not changed, applies the edit and formats with Prettier.
+- First scope: text, images and links. Variants, reorder and theme come after.
+- Anything built from an expression is reported as not editable and offers Ask AI instead.
+
+## Versions, GitHub sync and previews
+
+A version is an immutable snapshot in Postgres. The GitHub commit and the preview build are side effects, run from the queue with retries, so neither can block editing.
+
+**Versions**
+
+- A version row holds its parent, a per-project number, its source (`generate`, `ai_run`, `manual`, `restore`), a manifest of path to file hash, a summary, the author and the commit SHA once synced.
+- Source file contents live in Postgres, so a version is written in one transaction. Images live on disk and appear in the manifest as `public/assets/<hash>.<ext>`.
+- History is linear. Restore creates a new version; nothing is rewritten.
+
+**GitHub**
+
+- One private repo per project, created by a job from a template repo, through one GitHub App.
+- One sync job per project pushes pending versions in number order through the Git Data API, one commit per version, with a `Builder-Version` trailer.
+- A push to `main` from anyone else sets the project to "out of sync" with an explicit Import button. Developers work on branches.
+- CI in project repos runs on pull requests and release tags only.
+
+**Previews**
+
+- The build slot produces `dist`; the worker copies regular files into `/srv/previews/<project>/<version>/` and swaps the `current` symlink. Rollback is the same swap.
+- Previews are private by default. Team members pass through the builder's session; clients use a share link with an opaque, revocable, expiring token.
+- A build with a share link or release tag is kept. Other builds are pruned after 30 days.
+
+| URL                            | Points at                              |
+| ------------------------------ | -------------------------------------- |
+| `<slug>.preview.<domain>`      | Latest version                         |
+| `<slug>--v42.preview.<domain>` | Version 42, fixed, for client sign-off |
+
+## Security
+
+The main threat is untrusted content (client documents, generated code) steering the agent or the preview. Controls live in code and infrastructure, never in prompts.
+
+**Access.** Google Workspace sign-in only. Roles are `admin`, `member` and `viewer`. One helper checks project membership on every route and every job. Clients get share links, not accounts. Sign-ins, share links, publishes and model changes go to an audit log.
+
+| Threat                                    | Control                                                                                                                                                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Generated code acts as the signed-in user | Preview on a separate origin in a sandboxed iframe; session cookie with the `__Host-` prefix; the API rejects any write whose `Origin` is not the app; JSON bodies only; no side effects on GET      |
+| Prompt injection from client material     | No shell and no network tool; path allow-list; ESLint bans network and eval APIs in custom sections; a Content Security Policy set by the gateway; an engineer reviews non-kit code before a release |
+| A project container attacks the host      | Non-root, read-only root, no capabilities, memory and process caps; internal network with no internet and no route to Postgres; no secrets inside                                                    |
+| Docker control is abused                  | The socket proxy sits on a network only the worker can reach; the worker is treated as root on the host; uploads are parsed in a one-shot container, not in the worker                               |
+| Secrets leak                              | Provider keys and the GitHub App key exist only in the worker's environment; the browser holds only its session cookie                                                                               |
+| Preview links leak                        | Private by default; opaque, revocable, expiring tokens; `noindex`; token stripped from the URL after first load                                                                                      |
+| Malicious uploads                         | Size limits, type sniffing, images re-encoded, SVGs sanitised, files served only through authenticated routes                                                                                        |
+| Runaway AI spend                          | Step limit, per-run and per-user budgets, daily spend alert                                                                                                                                          |
+
+## Data model
+
+One Postgres database. JSONB is used where the shape belongs to the AI or to a schema we version ourselves.
+
+| Table                                        | Holds                                                                          |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `projects`, `project_members`                | Project, slug, owner, pinned kit version, preview access; who can do what      |
+| `project_state`                              | Base version, dirty flag, current writer and lease: the one lock for a project |
+| `assets`                                     | Uploaded files and images, with hash and size                                  |
+| `briefs`, `page_specs`                       | Page Brief revisions; proposed and approved plans                              |
+| `messages`                                   | Chat history, with the selected element when there was one                     |
+| `runs`, `llm_calls`, `run_events`            | One row per run; one per model call; the event stream (pruned after 30 days)   |
+| `versions`, `file_contents`                  | Immutable snapshots with manifests; source files stored once by hash           |
+| `github_repos`, `deployments`, `share_links` | Repo per project; preview builds; client links stored as token hashes          |
+| `ai_models`, `model_roles`                   | Model registry and the model for each role                                     |
+| `audit_log`                                  | Who did what                                                                   |
+
+User tables belong to Better Auth. The component catalogue is not in the database; it ships inside each `lp-kit` version.
+
+**Constraints that enforce the design:** `UNIQUE (project_id, number)` and `UNIQUE (project_id, parent_id)` on `versions` keep history linear; a partial unique index allows one running run per project; every project table carries `project_id` and is read through scoped functions.
+
+## API
+
+REST route handlers under `/api`, validated with Zod, cookie session, project access checked on every route. The worker has no HTTP API; it meets the web process in Postgres.
+
+| Method and path                                                  | Purpose                                                                                  |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `POST /api/projects`                                             | Create a project; the repo is created by a job                                           |
+| `POST /api/projects/:id/assets`                                  | Upload files and images                                                                  |
+| `GET` and `PUT /api/projects/:id/brief`                          | Read or edit the Page Brief                                                              |
+| `POST /api/projects/:id/runs`                                    | Start intake, plan, generate or edit; returns a run id                                   |
+| `GET /api/runs/:id/events`                                       | Stream run progress over SSE, resumable from `Last-Event-ID`                             |
+| `POST /api/projects/:id/plan/:specId/approve`                    | Approve a plan and start generation                                                      |
+| `POST /api/projects/:id/edits`                                   | Visual-editor operations on the draft                                                    |
+| `POST /api/projects/:id/draft/commit`                            | Turn the draft into a version now                                                        |
+| `GET /api/projects/:id/versions`, `POST .../versions/:n/restore` | History; restore as a new version                                                        |
+| `POST /api/projects/:id/sandbox/session`                         | Start or resume the dev container; returns the iframe URL and token                      |
+| `PATCH /api/projects/:id/preview`                                | Public or private                                                                        |
+| `POST` and `DELETE /api/projects/:id/share-links`                | Create or revoke client links                                                            |
+| `GET /api/preview-auth`                                          | Team-member token for a private preview; the host is checked against the user's projects |
+| `POST /api/webhooks/github`                                      | Push events, signature verified                                                          |
+
+Run events on the stream: `status`, `text_delta`, `tool_call`, `tool_result`, `file_diff`, `check_result`, `version_created`, `error`, `done`.
+
+## Operations
+
+- **Networks.** `edge` (Caddy, web, gateway), `backend` (web, worker, gateway, Postgres), `docker` (worker and socket proxy only), `projects` (gateway and project containers, no internet). Postgres is never published on a host port.
+- **Host.** Ports 22, 80 and 443 only; SSH keys only; unattended security updates; 2 GB of swap as a safety net.
+- **Deploy.** On merge to `main`, GitHub Actions builds the images, copies them over SSH and runs `docker compose up -d`. A one-shot service runs migrations first. The worker drains for up to 2 minutes before restarting.
+- **Backups.** Hourly `pg_dump` and restic snapshots of the asset folder to Google Drive. The `.env` and the restic key are also kept in the company password manager. One restore drill before the first client project, then monthly.
+- **Alerts.** A worker cron checks queue depth, failed jobs, free RAM and disk, and daily AI spend, and posts to Google Chat. A scheduled GitHub Actions workflow pings a health URL from outside the VPS.
+- **Disk.** Container logs rotate, old images and build cache are pruned weekly, and unpinned preview builds expire after 30 days.
+- **Recovery.** The platform is one Compose file plus `.env`. On a fresh VPS: install Docker, restore the database and assets, `docker compose up`.
+
+## Roadmap
+
+&#91;embedded content: roadmap · 4 phases, 3 gates\]
+
+Week numbers are my estimates for 2–3 engineers plus a part-time designer on the kit. Each gate must pass before the next phase starts. "Hardening" in Phase 1 means the cookie, origin and Content Security Policy rules in the Security section, done before any real client document is uploaded.
+
+## Not in the MVP, and first checks
+
+Left out of the MVP: click-to-edit (Phase 2); free-form Figma-to-code sections; inbound GitHub sync; more than one AI provider in the UI; a headless browser on the VPS; a template admin UI; deploys to client domains.
+
+Check these three before building:
+
+- [ ] How much RAM the existing projects use at peak, and whether one of them already listens on ports 80 and 443. If so, Caddy has to front them too, or this stack sits behind the proxy that is already there.
+- [ ] Whether the DNS host has an API that Caddy supports, for the wildcard certificates.
+- [ ] Real memory use of one open project plus one build, against the limits above.

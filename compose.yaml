@@ -1,0 +1,195 @@
+name: page-flow
+
+x-node: &node
+  restart: unless-stopped
+  init: true
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+x-env: &env
+  DATABASE_URL: postgres://pageflow:${POSTGRES_PASSWORD}@postgres:5432/pageflow
+  ROOT_DOMAIN: ${ROOT_DOMAIN}
+  APP_URL: ${APP_URL}
+
+services:
+  caddy:
+    build:
+      context: infra/caddy
+      args:
+        DNS_PROVIDER: ${CADDY_DNS_PROVIDER:-cloudflare}
+    image: page-flow/caddy:latest
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 100m
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      ROOT_DOMAIN: ${ROOT_DOMAIN}
+      CF_API_TOKEN: ${CF_API_TOKEN}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge]
+    depends_on: [web, preview-gateway]
+
+  web:
+    <<: *node
+    build: { context: ., target: web }
+    image: page-flow/web:latest
+    mem_limit: 400m
+    environment:
+      <<: *env
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
+      GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN}
+      PREVIEW_TOKEN_SECRET: ${PREVIEW_TOKEN_SECRET}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
+      WORKSPACES_DIR: /srv/workspaces
+      ASSETS_DIR: /srv/assets
+      PORT: '3000'
+    volumes:
+      - ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}:/srv/workspaces
+      - ${ASSETS_HOST_DIR:-/srv/page-flow/assets}:/srv/assets
+    networks: [edge, backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  worker:
+    <<: *node
+    build: { context: ., target: worker }
+    image: page-flow/worker:latest
+    mem_limit: 700m
+    stop_grace_period: 2m
+    environment:
+      <<: *env
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_ORG: ${GITHUB_ORG:-}
+      GOOGLE_CHAT_WEBHOOK_URL: ${GOOGLE_CHAT_WEBHOOK_URL:-}
+      DOCKER_HOST: tcp://docker-proxy:2375
+      WORKSPACES_DIR: /srv/workspaces
+      WORKSPACES_HOST_DIR: ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}
+      PREVIEWS_DIR: /srv/previews
+      LP_RUNTIME_IMAGE: ${LP_RUNTIME_IMAGE:-lp-runtime:latest}
+      PROJECTS_NETWORK: page-flow_projects
+      MAX_DEV_CONTAINERS: ${MAX_DEV_CONTAINERS:-2}
+    volumes:
+      - ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}:/srv/workspaces
+      - ${PREVIEWS_HOST_DIR:-/srv/page-flow/previews}:/srv/previews
+    networks: [backend, docker]
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      docker-proxy: { condition: service_started }
+
+  preview-gateway:
+    <<: *node
+    build: { context: ., target: preview-gateway }
+    image: page-flow/preview-gateway:latest
+    mem_limit: 150m
+    environment:
+      <<: *env
+      PREVIEW_TOKEN_SECRET: ${PREVIEW_TOKEN_SECRET}
+      PREVIEWS_DIR: /srv/previews
+      PORT: '8080'
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    volumes:
+      - ${PREVIEWS_HOST_DIR:-/srv/page-flow/previews}:/srv/previews:ro
+    networks: [edge, backend, projects]
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://localhost:8080/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  migrate:
+    build: { context: ., target: migrate }
+    image: page-flow/migrate:latest
+    init: true
+    restart: 'no'
+    logging: *logging
+    environment:
+      DATABASE_URL: postgres://pageflow:${POSTGRES_PASSWORD}@postgres:5432/pageflow
+    networks: [backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 1g
+    environment:
+      POSTGRES_USER: pageflow
+      POSTGRES_DB: pageflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    # postgres 18 images keep data under /var/lib/postgresql/<major>/docker; mount the parent.
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks: [backend]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pageflow -d pageflow']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 50m
+    environment:
+      CONTAINERS: 1
+      POST: 1
+      NETWORKS: 1
+      IMAGES: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker]
+
+networks:
+  edge: {}
+  backend: {}
+  docker:
+    internal: true
+  projects:
+    name: page-flow_projects
+    internal: true
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}
