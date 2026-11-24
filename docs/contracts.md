@@ -58,7 +58,8 @@ export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const; // type A
 // Intake (D6, D15). All strict: unknown keys are rejected.
 export const intakeRunInputSchema; // type IntakeRunInput = { text?: string /* trimmed, ≤50_000 */; assetIds?: string[] /* uuid, max 20 */ }
                                    // at least one of non-empty text or ≥1 asset. POST /api/projects/:id/runs with kind 'intake'
-                                   // sends these fields next to `kind`; they are stored in runs.input (jsonb).
+                                   // sends these fields next to `kind`; they are stored in runs.input (jsonb). Every assetId must be a
+                                   // `ready` asset of that project, else 400 `invalid_assets` (one code for foreign and not-ready ids).
 export const parsedDocSchema;      // type ParsedDoc = { assetId: uuid; kind: 'pdf'|'docx'|'image'|'text'; text: string;
                                    //   truncated: boolean; meta?: { pages?: int; width?: int; height?: int } }
 export const PAGE_BRIEF_SCHEMA_VERSION = 1;
@@ -109,6 +110,9 @@ export function acquireProjectLease(db, { projectId, writer, ttlMs }): Promise<b
 export function releaseProjectLease(db, { projectId, writer }): Promise<void>;
 export function appendRunEvent(db, runId, event: RunEvent): Promise<number>; // next seq + pg_notify in one tx, returns seq
 export function audit(db, { actorId, action, projectId?, data? }): Promise<void>;
+// Appends a briefs row: `revision` when given, else the next free number. A writer that took the same number first
+// makes the insert throw a unique violation (23505) on briefs_project_id_revision_uq.
+export function appendBriefRevision(db, { projectId, content, createdBy: string | null, revision? }): Promise<{ id: string; revision: number }>;
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
 // sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
 // project_state.base_version_id and dirty = false. Throws if the project does not exist or a files key is under public/assets/.
@@ -162,16 +166,17 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 ## Filesystem and container conventions
 
 - Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).
-- Uploaded assets (D20): web writes the raw upload to `${ASSETS_DIR}/raw/<projectId>/<hash>.<ext>` (`assets.path` stores `raw/<projectId>/<hash>.<ext>`) and enqueues `asset-process`. Raw files are never served.
-- Processing: the worker never writes through its own read-only `ASSETS_DIR` mount. The `process` container gets the raw file bound read-only, and its only writable mount is `${ASSETS_HOST_DIR}/processed/<projectId>/`, where it writes `<sha256>.<ext>`. The worker then reads that file read-only, recomputes the sha256 and sniffs the type. On a hash mismatch or a type that is not an allowed image type it sets `failed`, otherwise `ready` with `processed_hash` and `processed_mime`.
-- Served bytes: `${ASSETS_DIR}/processed/<projectId>/<processed_hash>.<ext>` (ext from `processed_mime`), only for `ready` assets and only through authenticated routes. The path always comes from the DB, so a stray file in that folder is never served.
-- Versions: a manifest entry `public/assets/<processed_hash>.<ext>` maps to that same sha256 hex (the manifest is `{ path: sha256 hex }` for every file) and must name a `ready` asset of the same project. Materialisation copies those bytes from `${ASSETS_DIR}/processed/`. `createVersion` support is Phase 5.
+- Uploaded assets (D20): web writes the raw upload to `${ASSETS_DIR}/raw/<projectId>/<hash>.<ext>` (`assets.path` stores `raw/<projectId>/<hash>.<ext>`) and enqueues `asset-process`. Raw files are never served. It also creates `${ASSETS_DIR}/processed/<projectId>/`, because the worker's mount is read-only.
+- Asset routes: `POST /api/projects/:id/assets` (member, multipart `file` fields) returns 201 `{ assets: [{ id, hash, mime, size, filename, status }] }` with `status: 'pending'`. `GET /api/projects/:id/assets` (member) returns `{ assets: [{ id, filename, mime, size, status }] }` with only `ready` assets, oldest first. The brief UI polls it until its uploads are processed.
+- Processing: the worker never writes through its own read-only `ASSETS_DIR` mount. The `process` container gets the raw file bound read-only, and its only writable mount is `${ASSETS_HOST_DIR}/processed/<projectId>/`, where it writes `<sha256>.<ext>`; the job fails the asset if that folder is missing. The worker then reads that file read-only, recomputes the sha256 and sniffs the type. On a hash mismatch or a type that is not an allowed image type it sets `failed`, otherwise `ready` with `processed_hash` and `processed_mime`.
+- Served bytes: `${ASSETS_DIR}/processed/<projectId>/<processed_hash>.<ext>` (ext from `processed_mime`), only for `ready` assets and only through authenticated routes. The path always comes from the DB, so a stray file in that folder is never served. No route serves asset bytes yet (Phase 5).
+- Versions: a manifest entry `public/assets/<processed_hash>.<ext>` maps to that same sha256 hex (the manifest is `{ path: sha256 hex }` for every file) and must name a `ready` asset of the same project. Materialisation copies those bytes from `${ASSETS_DIR}/processed/`. `createVersion` support is Phase 5; until then `materialize.ts` still reads the pre-D20 layout `${ASSETS_DIR}/<projectId>/<name>`.
 - PDF and DOCX uploads: `asset-process` marks them `ready` after a magic-byte sniff in the worker (no container); `processed_hash` stays null, so they can be parsed but never served or put in a manifest. Only images get a `processed_hash`.
 - Preview builds: `${PREVIEWS_DIR}/<slug>/<versionNumber>/` and a `current` symlink to the latest.
 - Build directory: `${WORKSPACES_DIR}/.builds/<slug>/<versionNumber>-<jobId>/`, one per `preview-build` job, so a retry or a second worker never shares it. The job materialises the version there (never the live workspace), bind-mounts it at `/workspace` in the one-shot build container, copies `dist` out and removes the directory, on success or failure. The leading `.` keeps it clear of slugs. A project container may mount only `<slug>` or one of that slug's build directories.
 - Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
 - Container labels: `page-flow.project=<projectId>`, `page-flow.slug=<slug>`, `page-flow.kind=dev|oneshot`.
-- Intake image: source `infra/intake-image/`, image `${INTAKE_IMAGE}` (`page-flow-intake`), built locally or in `deploy.yml`, no registry. Run only through `runOneShot` (network `none`, read-only rootfs, non-root, no capabilities, no secrets, memory/PID caps, timeout, assets read-only, one writable tmpfs/out dir). Commands `parse` (prints `ParsedDoc[]` as JSON) and `process` (image re-encode; SVG rasterised to PNG). The worker caps stdout at 1 MB.
+- Intake image: source `infra/intake-image/`, image `${INTAKE_IMAGE}` (`page-flow-intake`), built locally or in `deploy.yml`, no registry. Run only through `runOneShot` (network `none`, read-only rootfs, non-root, no capabilities, no secrets, memory/PID caps, timeout, assets read-only, one writable tmpfs/out dir). Only `/tmp` (tmpfs, 64 MB) and, for `process`, `/out` are writable. Commands: `parse <assetId>:<pdf|docx|image> ...` reads each raw upload bound read-only at `/in/<assetId>` and prints `ParsedDoc[]` as JSON (`parseUploads` in `apps/worker/src/jobs/intake-parse.ts`, stdout capped at 1 MiB); `process` reads `/in/source`, re-encodes the image (SVG rasterised to PNG, EXIF stripped, dimensions capped), writes `/out/<sha256>.<ext>` and prints `{ hash, mime, width, height }` (`handleAssetProcess` in `apps/worker/src/jobs/asset-process.ts`, stdout capped at 4 KiB).
 - Caddy: `app.<root>` → `web:3000`; `*.dev.<root>` and `*.preview.<root>` → `preview-gateway:8080`.
 
 ## Kit and project template (D2, D3, D4)
