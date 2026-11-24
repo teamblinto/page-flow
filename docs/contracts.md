@@ -91,7 +91,7 @@ export function audit(db, { actorId, action, projectId?, data? }): Promise<void>
 export function createVersion(db, { projectId, files: Map<string, string>, removed?: string[], source: VersionSource,
   summary: string, authorId: string | null }): Promise<{ id: string; number: number }>;
 // Source files from file_contents; manifest paths under public/assets/ are returned in assets (contents live in ASSETS_DIR).
-// Throws if the version is not in that project.
+// Throws if the version is not in that project or a manifest hash has no file_contents row.
 export function readVersionFiles(db, { projectId, versionId }): Promise<{ number: number; files: Map<string, string>; assets: string[] }>;
 ```
 
@@ -128,6 +128,7 @@ Each app parses its own env with Zod at startup and fails fast.
 ## Filesystem and container conventions
 
 - Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).
+- Uploaded assets: `${ASSETS_DIR}/<projectId>/<sha256>.<ext>` (`assets.path` stores `<projectId>/<sha256>.<ext>`). The worker copies them into the workspace as `public/assets/<sha256>.<ext>`.
 - Preview builds: `${PREVIEWS_DIR}/<slug>/<versionNumber>/` and a `current` symlink to the latest.
 - Build directory: `${WORKSPACES_DIR}/.builds/<slug>/<versionNumber>-<jobId>/`, one per `preview-build` job, so a retry or a second worker never shares it. The job materialises the version there (never the live workspace), bind-mounts it at `/workspace` in the one-shot build container, copies `dist` out and removes the directory, on success or failure. The leading `.` keeps it clear of slugs. A project container may mount only `<slug>` or one of that slug's build directories.
 - Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
