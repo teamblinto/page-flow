@@ -22,6 +22,7 @@ import { handleWorkspaceReset } from '../jobs/workspace-reset.js';
 import { materializeVersion } from './materialize.js';
 
 vi.mock('../env.js', () => ({ env: {} }));
+vi.mock('../agent/intake.js', () => ({ runIntake: vi.fn() }));
 
 const url = process.env.TEST_DATABASE_URL;
 

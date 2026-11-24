@@ -1,11 +1,17 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { hasToolCall, isStepCount, streamText, type ModelMessage } from 'ai';
+import {
+  hasToolCall,
+  isStepCount,
+  streamText,
+  type LanguageModelUsage,
+  type ModelMessage,
+} from 'ai';
 import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { briefs, llmCalls, messages, runs, type Db, type projects } from '@page-flow/db';
 import type { RunEvent } from '@page-flow/shared';
-import { costUsd, resolveModel } from './models.js';
+import { costUsd, resolveModel, type ModelRecord } from './models.js';
 import { createFileTools, resolveWorkspacePath, type ToolState } from './tools.js';
 
 const MAX_STEPS = 12;
@@ -28,6 +34,46 @@ Rules:
 
 type Run = typeof runs.$inferSelect;
 type Project = typeof projects.$inferSelect;
+
+export function runBudget(run: Run): { maxTokens: number; maxCost: number } {
+  return {
+    maxTokens: run.maxTokens ?? DEFAULT_MAX_TOKENS,
+    maxCost: run.maxCostUsd != null ? Number(run.maxCostUsd) : DEFAULT_MAX_COST_USD,
+  };
+}
+
+/** Logs one model call to `llm_calls` and adds it to the run's counters. */
+export async function recordLlmCall(
+  db: Db,
+  opts: { runId: string; record: ModelRecord; usage: LanguageModelUsage; latencyMs: number },
+): Promise<{ tokens: number; cost: number }> {
+  const { runId, record, usage } = opts;
+  const input = usage.inputTokens ?? 0;
+  const output = usage.outputTokens ?? 0;
+  const cached = usage.inputTokenDetails.cacheReadTokens ?? 0;
+  const cost = costUsd(record, usage);
+  await db.insert(llmCalls).values({
+    runId,
+    provider: record.provider,
+    model: record.modelId,
+    inputTokens: input,
+    outputTokens: output,
+    cachedTokens: cached,
+    costUsd: cost.toFixed(6),
+    latencyMs: Math.round(opts.latencyMs),
+  });
+  await db
+    .update(runs)
+    .set({
+      steps: sql`${runs.steps} + 1`,
+      inputTokens: sql`${runs.inputTokens} + ${input}`,
+      outputTokens: sql`${runs.outputTokens} + ${output}`,
+      cachedTokens: sql`${runs.cachedTokens} + ${cached}`,
+      costUsd: sql`${runs.costUsd} + ${cost.toFixed(6)}::numeric`,
+    })
+    .where(eq(runs.id, runId));
+  return { tokens: input + output, cost };
+}
 
 async function fileTree(root: string, dir = '', out: string[] = []): Promise<string[]> {
   const entries = await readdir(path.join(root, dir), { withFileTypes: true }).catch(() => []);
@@ -101,8 +147,7 @@ export async function runEditAgent(opts: {
     .where(eq(runs.id, run.id));
 
   const maxSteps = Math.min(run.maxSteps ?? MAX_STEPS, MAX_STEPS);
-  const maxTokens = run.maxTokens ?? DEFAULT_MAX_TOKENS;
-  const maxCost = run.maxCostUsd != null ? Number(run.maxCostUsd) : DEFAULT_MAX_COST_USD;
+  const { maxTokens, maxCost } = runBudget(run);
   const state: ToolState = { changed: new Map(), finished: false, summary: '' };
   let tokens = 0;
   let cost = 0;
@@ -153,34 +198,16 @@ export async function runEditAgent(opts: {
         });
         break;
       case 'finish-step': {
-        const input = part.usage.inputTokens ?? 0;
-        const output = part.usage.outputTokens ?? 0;
-        const cached = part.usage.inputTokenDetails.cacheReadTokens ?? 0;
-        const stepCost = costUsd(record, part.usage);
-        tokens += input + output;
-        cost += stepCost;
+        const step = await recordLlmCall(db, {
+          runId: run.id,
+          record,
+          usage: part.usage,
+          latencyMs: part.performance.responseTimeMs,
+        });
+        tokens += step.tokens;
+        cost += step.cost;
         overBudget = tokens > maxTokens || cost > maxCost;
         lastFinish = part.finishReason;
-        await db.insert(llmCalls).values({
-          runId: run.id,
-          provider: record.provider,
-          model: record.modelId,
-          inputTokens: input,
-          outputTokens: output,
-          cachedTokens: cached,
-          costUsd: stepCost.toFixed(6),
-          latencyMs: Math.round(part.performance.responseTimeMs),
-        });
-        await db
-          .update(runs)
-          .set({
-            steps: sql`${runs.steps} + 1`,
-            inputTokens: sql`${runs.inputTokens} + ${input}`,
-            outputTokens: sql`${runs.outputTokens} + ${output}`,
-            cachedTokens: sql`${runs.cachedTokens} + ${cached}`,
-            costUsd: sql`${runs.costUsd} + ${stepCost.toFixed(6)}::numeric`,
-          })
-          .where(eq(runs.id, run.id));
         break;
       }
       case 'error':
