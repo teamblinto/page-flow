@@ -10,3 +10,7 @@
 docs
 data
 infra
+!infra/kits.json
+!infra/project-template
+!infra/lp-runtime/fixture-kit
+!infra/lp-runtime/kit.npmrc

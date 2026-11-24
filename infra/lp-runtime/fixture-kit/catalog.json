@@ -1,0 +1,20 @@
+{
+  "kitVersion": "0.0.0-fixture",
+  "components": [
+    {
+      "name": "Hero",
+      "whenToUse": "Top of the page: headline and one call to action.",
+      "propsSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "headline": { "type": "string", "maxLength": 80 },
+          "ctaLabel": { "type": "string" }
+        },
+        "required": ["headline"],
+        "additionalProperties": false
+      },
+      "exampleProps": { "headline": "Spring sale" }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "page",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --configLoader runner",
+    "build": "vite build --configLoader runner",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@page-flow/lp-kit": "{{kitVersion}}"
+  }
+}

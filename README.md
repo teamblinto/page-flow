@@ -23,7 +23,7 @@ pnpm dev
 
 ## Deploy
 
-On push to `main`, `.github/workflows/deploy.yml` builds the images (`web`, `worker`, `preview-gateway`, `migrate`, `caddy`, `lp-runtime`), copies them to the VPS over SSH, runs `docker compose run --rm migrate`, then `docker compose up -d`. Nothing is built on the VPS and there is no registry. The VPS needs `/srv/page-flow/.env` and the host folders from `.env.example`, owned by uid 1000. Backups: `infra/backup/backup.sh` from an hourly host cron (restic to Google Drive through rclone). `.github/workflows/health.yml` pings `vars.HEALTH_URL` every 10 minutes.
+On push to `main`, `.github/workflows/deploy.yml` builds the images (`web`, `worker`, `preview-gateway`, `migrate`, `caddy`, and `lp-runtime:<v>` for every supported kit version in `infra/kits.json`), copies them to the VPS over SSH, runs `docker compose run --rm migrate`, then `docker compose up -d`. Nothing is built on the VPS and there is no registry. Kit versions other than the fixture are read from GitHub Packages with the `NPM_TOKEN` Actions secret, passed only as a BuildKit secret. The VPS needs `/srv/page-flow/.env` and the host folders from `.env.example`, owned by uid 1000. Backups: `infra/backup/backup.sh` from an hourly host cron (restic to Google Drive through rclone). `.github/workflows/health.yml` pings `vars.HEALTH_URL` every 10 minutes.
 
 ## Layout
 
@@ -34,7 +34,9 @@ apps/preview-gateway   Preview access checks, static previews, dev-server proxy 
 packages/shared        Zod schemas, constants, token helpers
 packages/db            Drizzle schema, client, migrations
 infra/caddy            Caddy image with a DNS module, and the Caddyfile
-infra/lp-runtime       Base image for project dev and build containers
+infra/lp-runtime       Image for project dev and build containers, one tag per kit version
+infra/project-template Files a new project starts from (copied into the worker image)
+infra/kits.json        Current and supported lp-kit versions
 infra/backup           Backup script
 compose.yaml           The whole platform
 Dockerfile             Targets: web, worker, preview-gateway, migrate

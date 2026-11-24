@@ -14,12 +14,19 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - name: Build images
+        # Only a BuildKit secret: the token never reaches a layer, build arg or runtime env.
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for t in web worker preview-gateway migrate; do
-            docker buildx build --load --target "$t" -t "page-flow/$t:latest" .
+            docker buildx build --load --secret id=NPM_TOKEN,env=NPM_TOKEN --target "$t" \
+              -t "page-flow/$t:latest" .
           done
           docker buildx build --load -t page-flow/caddy:latest infra/caddy
-          docker buildx build --load -t lp-runtime:latest infra/lp-runtime
+          for v in $(jq -r '.supported[]' infra/kits.json); do
+            docker buildx build --load --secret id=NPM_TOKEN,env=NPM_TOKEN \
+              --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
+          done
           docker save page-flow/web page-flow/worker page-flow/preview-gateway page-flow/migrate \
             page-flow/caddy lp-runtime | gzip > images.tar.gz
 

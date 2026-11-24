@@ -35,3 +35,8 @@ jobs:
       - run: docker compose --env-file .env.example config --format json | node infra/check-compose-secrets.mjs
       - run: DATABASE_URL=$TEST_DATABASE_URL node packages/db/dist/migrate.js
       - run: pnpm test
+      - name: Template lint rejects network and eval APIs (lp-runtime, offline)
+        run: |
+          v=$(jq -r .current infra/kits.json)
+          docker build --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
+          sh infra/lp-runtime/check-template-lint.sh "lp-runtime:$v"

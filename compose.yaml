@@ -50,6 +50,7 @@ services:
       GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN}
       PREVIEW_TOKEN_SECRET: ${PREVIEW_TOKEN_SECRET}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
+      LP_KIT_VERSION: ${LP_KIT_VERSION:?set LP_KIT_VERSION in .env to current in infra/kits.json}
       WORKSPACES_DIR: /srv/workspaces
       ASSETS_DIR: /srv/assets
       PORT: '3000'
@@ -75,7 +76,8 @@ services:
 
   worker:
     <<: *node
-    build: { context: ., target: worker }
+    # NPM_TOKEN is needed only for kit versions fetched from GitHub Packages.
+    build: { context: ., target: worker, secrets: [NPM_TOKEN] }
     image: page-flow/worker:latest
     mem_limit: 700m
     stop_grace_period: 2m
@@ -91,7 +93,8 @@ services:
       WORKSPACES_HOST_DIR: ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}
       PREVIEWS_DIR: /srv/previews
       ASSETS_DIR: /srv/assets
-      LP_RUNTIME_IMAGE: ${LP_RUNTIME_IMAGE:-lp-runtime:latest}
+      LP_RUNTIME_IMAGE: ${LP_RUNTIME_IMAGE:-lp-runtime}
+      KITS_DIR: /opt/page-flow/kits
       PROJECTS_NETWORK: page-flow_projects
       MAX_DEV_CONTAINERS: ${MAX_DEV_CONTAINERS:-2}
     volumes:
@@ -190,6 +193,10 @@ networks:
   projects:
     name: page-flow_projects
     internal: true
+
+secrets:
+  NPM_TOKEN:
+    environment: NPM_TOKEN
 
 volumes:
   pgdata: {}

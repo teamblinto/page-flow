@@ -1,0 +1,11 @@
+{
+  "name": "@page-flow/lp-kit",
+  "version": "0.0.0-fixture",
+  "description": "Stand-in until a kit is published: the Dockerfiles install this instead of the registry for this version.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./catalog.json": "./catalog.json",
+    "./tokens.json": "./tokens.json"
+  }
+}
