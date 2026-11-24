@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { type AssetStatus, pageBriefSchema } from '@page-flow/shared';
+import { pageBriefSchema } from '@page-flow/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -16,15 +16,9 @@ import {
   toIssues,
 } from './brief-form';
 import { describe, parseRunEvent, post } from './run-client';
+import { type PendingUpload, UPLOAD_POLL_MS, isPolling, reconcileUploads } from './uploads';
 
-type Upload = { id: string; filename: string; status?: AssetStatus };
-
-const STATUS_TEXT: Record<AssetStatus | 'accepted', string> = {
-  pending: 'Processing…',
-  ready: 'Ready',
-  failed: 'Failed',
-  accepted: 'Uploaded',
-};
+type Asset = { id: string; filename: string };
 
 type FieldProps = { id: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string };
 
@@ -67,7 +61,8 @@ function Issues({ issues }: { issues: Issue[] }) {
 
 export function BriefPanel({ projectId }: { projectId: string }) {
   const [text, setText] = useState('');
-  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [ready, setReady] = useState<Asset[]>([]);
+  const [pending, setPending] = useState<PendingUpload[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [running, setRunning] = useState(false);
@@ -115,6 +110,33 @@ export function BriefPanel({ projectId }: { projectId: string }) {
 
   useEffect(() => () => source.current?.close(), []);
 
+  const loadAssets = useCallback(
+    () =>
+      fetch(`/api/projects/${projectId}/assets`)
+        .then(async (res) => {
+          if (!res.ok) throw new Error();
+          const { assets } = (await res.json()) as { assets: Asset[] };
+          const ids = new Set(assets.map((a) => a.id));
+          setReady(assets);
+          setSelected((s) => s.filter((id) => ids.has(id)));
+          setPending((p) => reconcileUploads(p, ids, Date.now()));
+        })
+        // A failed poll is retried on the next tick; timeouts still apply via Date.now().
+        .catch(() => setPending((p) => reconcileUploads(p, new Set(), Date.now()))),
+    [projectId],
+  );
+
+  useEffect(() => {
+    void loadAssets();
+  }, [loadAssets]);
+
+  const polling = isPolling(pending);
+  useEffect(() => {
+    if (!polling) return;
+    const id = setInterval(() => void loadAssets(), UPLOAD_POLL_MS);
+    return () => clearInterval(id);
+  }, [polling, loadAssets]);
+
   async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files?.length) return;
@@ -124,9 +146,13 @@ export function BriefPanel({ projectId }: { projectId: string }) {
     for (const f of files) body.append('file', f);
     try {
       const res = await fetch(`/api/projects/${projectId}/assets`, { method: 'POST', body });
-      const data = (await res.json().catch(() => ({}))) as { assets?: Upload[]; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { assets?: Asset[]; error?: string };
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      setUploads((prev) => [...prev, ...(data.assets ?? [])]);
+      const since = Date.now();
+      setPending((prev) => [
+        ...prev,
+        ...(data.assets ?? []).map((a) => ({ id: a.id, filename: a.filename, since })),
+      ]);
     } catch (err) {
       setIntakeIssues([{ path: '', message: `Upload failed: ${(err as Error).message}` }]);
     } finally {
@@ -311,14 +337,13 @@ export function BriefPanel({ projectId }: { projectId: string }) {
             />
           )}
         </Field>
-        {uploads.length > 0 && (
+        {ready.length > 0 && (
           <fieldset className="flex flex-col gap-1">
             <legend className="font-medium">Files for intake</legend>
-            {uploads.map((u) => (
+            {ready.map((u) => (
               <label key={u.id} className="flex items-center gap-2">
                 <input
                   type="checkbox"
-                  disabled={u.status !== 'ready'}
                   checked={selected.includes(u.id)}
                   onChange={(e) =>
                     setSelected((s) =>
@@ -327,13 +352,39 @@ export function BriefPanel({ projectId }: { projectId: string }) {
                   }
                 />
                 <span className="flex-1 truncate">{u.filename}</span>
-                <span className="text-muted-foreground text-xs">
-                  {STATUS_TEXT[u.status ?? 'accepted']}
-                </span>
               </label>
             ))}
           </fieldset>
         )}
+        <ul aria-live="polite" className="flex flex-col gap-1">
+          {pending.map((u) => (
+            <li key={u.id} className="flex items-center gap-2">
+              <span className="flex-1 truncate">{u.filename}</span>
+              {u.timedOut ? (
+                <>
+                  <span className="text-destructive text-xs">Processing failed or timed out</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Check ${u.filename} again`}
+                    onClick={() =>
+                      setPending((p) =>
+                        p.map((x) =>
+                          x.id === u.id ? { ...x, since: Date.now(), timedOut: false } : x,
+                        ),
+                      )
+                    }
+                  >
+                    Retry
+                  </Button>
+                </>
+              ) : (
+                <span className="text-muted-foreground text-xs">Processing…</span>
+              )}
+            </li>
+          ))}
+        </ul>
         <Issues issues={intakeIssues} />
         <Button type="submit" disabled={running || uploading}>
           {running ? 'Running intake…' : 'Start intake'}
