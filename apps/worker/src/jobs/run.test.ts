@@ -1,0 +1,146 @@
+// Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database.
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  createDb,
+  createVersion,
+  projectState,
+  projects,
+  runs,
+  user,
+  versions,
+} from '@page-flow/db';
+import { env } from '../env.js';
+import { resetWorkspace } from '../workspace/materialize.js';
+import { handleRun, type Ctx } from './run.js';
+
+const agent = vi.hoisted(() => ({
+  RUN_TIME_LIMIT_MS: 60_000,
+  runEditAgent: vi.fn<(opts: { root: string }) => Promise<never>>(),
+}));
+
+vi.mock('../env.js', () => ({ env: {} }));
+vi.mock('../agent/loop.js', () => agent);
+
+const url = process.env.TEST_DATABASE_URL;
+
+async function listFiles(dir: string, prefix = ''): Promise<string[]> {
+  const out: string[] = [];
+  for (const e of await readdir(dir, { withFileTypes: true })) {
+    const rel = prefix + e.name;
+    if (e.isDirectory()) out.push(...(await listFiles(path.join(dir, e.name), `${rel}/`)));
+    else out.push(rel);
+  }
+  return out.sort();
+}
+
+describe.skipIf(!url)('handleRun failure', () => {
+  const { db, pool } = createDb(url ?? '');
+  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const ctx = { db, boss: { send: vi.fn() }, log } as unknown as Ctx;
+  const userId = randomUUID();
+  const files = { 'src/a.ts': 'a1 · Grüße\r\n', 'src/b.ts': 'b1' };
+  let base = '';
+
+  async function setup() {
+    const slug = `r-${randomUUID().slice(0, 8)}`;
+    const [p] = await db
+      .insert(projects)
+      .values({ slug, name: 'Run', ownerId: userId, kitVersion: '0.0.0' })
+      .returning();
+    const projectId = p!.id;
+    await db.insert(projectState).values({ projectId });
+    const v = await createVersion(db, {
+      projectId,
+      files: new Map(Object.entries(files)),
+      source: 'ai_run',
+      summary: 's',
+      authorId: null,
+    });
+    await resetWorkspace(ctx, { projectId, slug });
+    const [run] = await db.insert(runs).values({ projectId, kind: 'edit' }).returning();
+    return {
+      projectId,
+      slug,
+      versionId: v.id,
+      runId: run!.id,
+      root: path.join(env.WORKSPACES_DIR, slug),
+    };
+  }
+
+  // The agent edits, adds and deletes files, then fails.
+  const failingAgent = () =>
+    agent.runEditAgent.mockImplementationOnce(async ({ root }) => {
+      await writeFile(path.join(root, 'src/a.ts'), 'half-edited');
+      await writeFile(path.join(root, 'src/new.ts'), 'stray');
+      await unlink(path.join(root, 'src/b.ts'));
+      throw new Error('agent exploded');
+    });
+
+  const state = async (projectId: string, runId: string) => {
+    const [s] = await db.select().from(projectState).where(eq(projectState.projectId, projectId));
+    const [r] = await db.select().from(runs).where(eq(runs.id, runId));
+    return { writer: s!.writer, status: r!.status, error: r!.error };
+  };
+
+  beforeAll(async () => {
+    base = await mkdtemp(path.join(tmpdir(), 'pf-run-'));
+    Object.assign(env, {
+      WORKSPACES_DIR: path.join(base, 'workspaces'),
+      ASSETS_DIR: path.join(base, 'assets'),
+    });
+    await mkdir(env.WORKSPACES_DIR);
+    await mkdir(env.ASSETS_DIR);
+    await db.insert(user).values({ id: userId, name: 'Owner', email: `${userId}@example.com` });
+  });
+
+  afterAll(async () => {
+    await pool.end();
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it('restores the workspace to the base version byte for byte', async () => {
+    const { projectId, runId, root } = await setup();
+    failingAgent();
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    expect(await listFiles(root)).toEqual(Object.keys(files).sort());
+    for (const [p, content] of Object.entries(files)) {
+      expect((await readFile(path.join(root, p))).equals(Buffer.from(content))).toBe(true);
+    }
+    expect(await state(projectId, runId)).toEqual({
+      writer: null,
+      status: 'failed',
+      error: 'agent exploded',
+    });
+  });
+
+  it('keeps the run failure and releases the lease when the reset fails', async () => {
+    const { projectId, versionId, runId } = await setup();
+    // A manifest path the materialiser rejects makes resetWorkspace throw.
+    const [row] = await db.select().from(versions).where(eq(versions.id, versionId));
+    await db
+      .update(versions)
+      .set({ manifest: { ...row!.manifest, 'src/../evil.ts': row!.manifest['src/a.ts']! } })
+      .where(eq(versions.id, versionId));
+    failingAgent();
+    log.error.mockClear();
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    expect(await state(projectId, runId)).toEqual({
+      writer: null,
+      status: 'failed',
+      error: 'agent exploded',
+    });
+    expect(log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ runId, projectId }),
+      'workspace reset after failed run failed',
+    );
+  });
+});

@@ -15,6 +15,7 @@ import {
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
 import { RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
 import { env } from '../env.js';
+import { resetWorkspace } from '../workspace/materialize.js';
 import { resetUnderLease } from './workspace-reset.js';
 
 export type Ctx = { db: Db; boss: PgBoss; log: Logger };
@@ -104,8 +105,13 @@ export async function handleRun(
     }
     await finish('succeeded');
   } catch (err) {
-    // shortcut: the workspace is not restored to the last version on failure (needs materialisation).
     log.error({ err, runId }, 'run failed');
+    await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch((e: unknown) =>
+      log.error(
+        { err: e, runId, projectId: project.id },
+        'workspace reset after failed run failed',
+      ),
+    );
     await finish('failed', err instanceof Error ? err.message : String(err)).catch((e: unknown) =>
       log.error({ err: e, runId }, 'could not record run failure'),
     );
