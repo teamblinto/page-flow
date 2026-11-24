@@ -10,7 +10,7 @@ apps/worker            Plain Node process: pg-boss jobs, agent runs, Docker cont
 apps/preview-gateway   node:http server: access checks, static previews, dev-server proxy (port 8080)
 packages/shared        Zod schemas, constants, token helpers (no I/O except node:crypto)
 packages/db            Drizzle schema, client, migrations, scoped helpers
-infra/                 Caddy, lp-runtime image, backup script
+infra/                 Caddy, lp-runtime image (per kit version), kits.json, project-template/, backup script
 compose.yaml           The whole platform
 Dockerfile             One multi-stage file; targets: web, worker, preview-gateway, migrate
 ```
@@ -113,32 +113,34 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 
 ## Environment variables
 
-| Name                                                    | Used by                       | Example                                                               |
-| ------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------- |
-| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                      |
-| `ROOT_DOMAIN`                                           | all                           | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`              |
-| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                             |
-| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                      |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                               |
-| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; sign-ins from other domains are refused                |
-| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                      |
-| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                       |
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        |                                                                       |
-| `ANTHROPIC_API_KEY`                                     | worker only                   |                                                                       |
-| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                             |
-| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                        |
-| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers |
-| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                       |
-| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                         |
-| `LP_RUNTIME_IMAGE`                                      | worker                        | `lp-runtime` (repository, no tag; a tag is rejected at startup)       |
-| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                       |
-| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`      |
-| `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                  |
-| `MAX_DEV_CONTAINERS`                                    | worker                        | `2`                                                                   |
-| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                              |
-| `PORT`                                                  | web 3000, gateway 8080        |                                                                       |
+| Name                                                    | Used by                       | Example                                                                       |
+| ------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------- |
+| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                              |
+| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                      |
+| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                     |
+| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                              |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                       |
+| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; sign-ins from other domains are refused                        |
+| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                              |
+| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                               |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while `GITHUB_APP_ID` is unset                 |
+| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                   |
+| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                     |
+| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                |
+| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers         |
+| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                               |
+| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                 |
+| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup |
+| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                               |
+| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`              |
+| `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                          |
+| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                   |
+| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                      |
+| `PORT`                                                  | web 3000, gateway 8080        |                                                                               |
 
-Each app parses its own env with Zod at startup and fails fast.
+Each app parses its own env with Zod at startup and fails fast. A variable is required unless marked optional or given a default (web parses on first use, so `next build` needs none). `migrate` reads only `DATABASE_URL`.
+
+`NPM_TOKEN` is not runtime env: it is a BuildKit secret (`deploy.yml`, compose `secrets`) used only to fetch non-fixture kit versions from GitHub Packages when building the worker and `lp-runtime` images.
 
 ## Filesystem and container conventions
 
@@ -155,7 +157,7 @@ Each app parses its own env with Zod at startup and fails fast.
 - Kit package: `@page-flow/lp-kit`, exact versions only. Each version ships `catalog.json` (`Catalog`) and `tokens.json` (`ThemeTokens`) at the package root. The worker never imports kit code.
 - `infra/kits.json`: `{ "current": "<semver>", "supported": ["<semver>", ...] }`. `current` is in `supported`; web's `LP_KIT_VERSION` must equal `current`.
 - Worker image: `${KITS_DIR}/<kitVersion>/catalog.json` and `${KITS_DIR}/<kitVersion>/tokens.json` for every supported version.
-- Runtime image: `${LP_RUNTIME_IMAGE}:<kitVersion>` per supported version, kit preinstalled. The worker runs the project's `kitVersion` and, before any container starts, rejects a version that fails `kitVersionSchema` or has no `${KITS_DIR}/<kitVersion>/`.
+- Runtime image: `${LP_RUNTIME_IMAGE}:<kitVersion>` per supported version, kit preinstalled. The worker runs the project's `kitVersion` and, before any container starts, rejects a version that fails `kitVersionSchema` or has no valid `${KITS_DIR}/<kitVersion>/catalog.json` for that version (`runtimeImage` in `apps/worker/src/kit/catalog.ts`).
 - Project template: `infra/project-template/` (copied into the worker image). `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version in `package.json`, which has no `packageManager` field (D22).
 - Vite in project containers runs with `--configLoader runner` (template `dev` and `build` scripts; the worker's dev container command must pass it too): the default loader writes into `/node_modules`, which is read-only there.
 
