@@ -1,7 +1,7 @@
 import { briefs } from '@page-flow/db';
-import { desc, eq, sql } from 'drizzle-orm';
-import { z } from 'zod';
+import { desc, eq } from 'drizzle-orm';
 import { route } from '@/lib/api';
+import { putBriefBody, writeBrief } from '@/lib/briefs';
 import { getDb } from '@/lib/db';
 
 export const GET = route({ minRole: 'viewer' }, async ({ params }) => {
@@ -20,18 +20,13 @@ export const GET = route({ minRole: 'viewer' }, async ({ params }) => {
 });
 
 export const PUT = route(
-  { minRole: 'member', body: z.object({ content: z.record(z.string(), z.unknown()) }) },
-  async ({ params, user, body }) => {
-    const projectId = params.id!;
-    const [brief] = await getDb()
-      .insert(briefs)
-      .values({
-        projectId,
+  { minRole: 'member', body: putBriefBody },
+  async ({ params, user, body }) =>
+    Response.json({
+      brief: await writeBrief(getDb(), {
+        projectId: params.id!,
+        userId: user.id,
         content: body.content,
-        createdBy: user.id,
-        revision: sql`(select coalesce(max(${briefs.revision}), 0) + 1 from ${briefs} where ${briefs.projectId} = ${projectId})`,
-      })
-      .returning({ id: briefs.id, revision: briefs.revision });
-    return Response.json({ brief });
-  },
+      }),
+    }),
 );
