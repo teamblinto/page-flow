@@ -1,6 +1,6 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database.
 // The build is faked unless TEST_DOCKER_BUILD=1, which runs the real lp-runtime build container
-// (TEST_DOCKER_HOST, default npipe on Windows; TEST_LP_RUNTIME_IMAGE, default lp-runtime:latest).
+// (TEST_DOCKER_HOST, default npipe on Windows; TEST_LP_RUNTIME_IMAGE, default lp-runtime; the project uses kit 0.0.0-fixture).
 import { randomUUID } from 'node:crypto';
 import {
   copyFile,
@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDb, createVersion, deployments, projects, user } from '@page-flow/db';
@@ -33,7 +34,8 @@ const fake = vi.hoisted(() => ({
 vi.mock('../env.js', () => ({
   env: {
     DOCKER_HOST: process.env.TEST_DOCKER_HOST ?? 'npipe:////./pipe/docker_engine',
-    LP_RUNTIME_IMAGE: process.env.TEST_LP_RUNTIME_IMAGE ?? 'lp-runtime:latest',
+    LP_RUNTIME_IMAGE: process.env.TEST_LP_RUNTIME_IMAGE ?? 'lp-runtime',
+    KITS_DIR: fileURLToPath(new URL('../kit/test-kits', import.meta.url)),
   },
 }));
 vi.mock('../sandbox/docker.js', async (importOriginal) =>
@@ -73,7 +75,7 @@ describe.skipIf(!url)('preview build', () => {
     const slug = `b-${randomUUID().slice(0, 8)}`;
     const [p] = await db
       .insert(projects)
-      .values({ slug, name: 'Build', ownerId: userId, kitVersion: '0.0.0' })
+      .values({ slug, name: 'Build', ownerId: userId, kitVersion: '0.0.0-fixture' })
       .returning();
     return { projectId: p!.id, slug };
   }

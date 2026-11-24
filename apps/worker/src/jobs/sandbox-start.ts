@@ -9,7 +9,7 @@ export async function handleSandboxStart(
   { projectId }: JobPayloads['sandbox-start'],
 ): Promise<void> {
   const [project] = await ctx.db
-    .select({ id: projects.id, slug: projects.slug })
+    .select({ id: projects.id, slug: projects.slug, kitVersion: projects.kitVersion })
     .from(projects)
     .where(eq(projects.id, projectId));
   if (!project) throw new Error(`project ${projectId} not found`);

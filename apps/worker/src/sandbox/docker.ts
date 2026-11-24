@@ -2,6 +2,7 @@ import path from 'node:path';
 import Docker from 'dockerode';
 import { DEV_CONTAINER_IDLE_MS, SLUG_REGEX } from '@page-flow/shared';
 import { env } from '../env.js';
+import { runtimeImage } from '../kit/catalog.js';
 
 const DEV_MEMORY = 512 * 1024 ** 2;
 const MAX_OUTPUT = 64 * 1024;
@@ -57,8 +58,11 @@ function hardenedHostConfig(
   };
 }
 
-const baseContainer = (project: { id: string; slug: string }, kind: 'dev' | 'oneshot') => ({
-  Image: env.LP_RUNTIME_IMAGE,
+const baseContainer = async (
+  project: { id: string; slug: string; kitVersion: string },
+  kind: 'dev' | 'oneshot',
+) => ({
+  Image: await runtimeImage(project.kitVersion),
   User: '1000:1000',
   WorkingDir: '/workspace',
   Env: ['HOME=/tmp', 'CI=1'],
@@ -72,9 +76,10 @@ function inBuildSlot<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export function runOneShot(opts: {
+export async function runOneShot(opts: {
   projectId: string;
   slug: string;
+  kitVersion: string;
   /** Mounted at /workspace; relative to WORKSPACES_DIR. */
   dir: string;
   cmd: string[];
@@ -82,9 +87,13 @@ export function runOneShot(opts: {
   timeoutMs: number;
 }): Promise<{ exitCode: number; output: string }> {
   assertMountDir(opts.slug, opts.dir);
+  const base = await baseContainer(
+    { id: opts.projectId, slug: opts.slug, kitVersion: opts.kitVersion },
+    'oneshot',
+  );
   return inBuildSlot(async () => {
     const container = await docker.createContainer({
-      ...baseContainer({ id: opts.projectId, slug: opts.slug }, 'oneshot'),
+      ...base,
       Cmd: opts.cmd,
       Tty: true, // merges stdout/stderr into one un-multiplexed log
       HostConfig: hardenedHostConfig(opts.dir, 'none', opts.memoryBytes),
@@ -139,8 +148,10 @@ async function removeDevContainer(slug: string) {
 export async function startDevContainer(project: {
   id: string;
   slug: string;
+  kitVersion: string;
 }): Promise<{ name: string }> {
   assertSlug(project.slug);
+  const base = await baseContainer(project, 'dev');
   const name = devName(project.slug);
   const existing = await docker
     .getContainer(name)
@@ -158,9 +169,21 @@ export async function startDevContainer(project: {
   }
 
   const container = await docker.createContainer({
-    ...baseContainer(project, 'dev'),
+    ...base,
     name,
-    Cmd: ['pnpm', 'exec', 'vite', '--host', '0.0.0.0', '--port', '5173', '--strictPort'],
+    // The default config loader writes into the read-only /node_modules.
+    Cmd: [
+      'pnpm',
+      'exec',
+      'vite',
+      '--configLoader',
+      'runner',
+      '--host',
+      '0.0.0.0',
+      '--port',
+      '5173',
+      '--strictPort',
+    ],
     ExposedPorts: { '5173/tcp': {} },
     HostConfig: {
       ...hardenedHostConfig(project.slug, env.PROJECTS_NETWORK, DEV_MEMORY),

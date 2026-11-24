@@ -5,6 +5,15 @@ const optional = z
   .optional()
   .transform((v) => (v === '' ? undefined : v));
 
+/** An image repository without a tag or digest; the worker appends `:<kitVersion>`. A `:` before the last `/` is a registry port. */
+export const imageRepositorySchema = z
+  .string()
+  .min(1)
+  .refine(
+    (v) => !v.includes('@') && !/:[^/]*$/.test(v),
+    'must be a repository without a tag or digest',
+  );
+
 const schema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_URL: z.url(),
@@ -15,7 +24,8 @@ const schema = z.object({
   WORKSPACES_HOST_DIR: z.string().min(1),
   PREVIEWS_DIR: z.string().min(1),
   ASSETS_DIR: z.string().min(1),
-  LP_RUNTIME_IMAGE: z.string().min(1),
+  LP_RUNTIME_IMAGE: imageRepositorySchema.default('lp-runtime'),
+  KITS_DIR: optional.pipe(z.string().default('/opt/page-flow/kits')),
   PROJECTS_NETWORK: z.string().min(1),
   MAX_DEV_CONTAINERS: z.coerce.number().int().min(1).default(2),
   GOOGLE_CHAT_WEBHOOK_URL: optional.pipe(z.url().optional()),

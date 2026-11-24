@@ -36,12 +36,12 @@ export async function handlePreviewBuild(
   jobId: string,
 ): Promise<void> {
   const [row] = await ctx.db
-    .select({ slug: projects.slug, number: versions.number })
+    .select({ slug: projects.slug, kitVersion: projects.kitVersion, number: versions.number })
     .from(versions)
     .innerJoin(projects, eq(versions.projectId, projects.id))
     .where(and(eq(versions.id, versionId), eq(versions.projectId, projectId)));
   if (!row) throw new Error(`version ${versionId} not found in project ${projectId}`);
-  const { slug, number } = row;
+  const { slug, kitVersion, number } = row;
   if (!SLUG_REGEX.test(slug)) throw new Error(`invalid slug: ${slug}`);
   const rel = `${slug}/${number}`;
 
@@ -55,6 +55,7 @@ export async function handlePreviewBuild(
     const { exitCode, output } = await runOneShot({
       projectId,
       slug,
+      kitVersion,
       dir: buildRel,
       cmd: ['pnpm', 'build'],
       memoryBytes: BUILD_MEMORY,
