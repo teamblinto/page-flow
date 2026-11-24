@@ -93,7 +93,9 @@ services:
       WORKSPACES_HOST_DIR: ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}
       PREVIEWS_DIR: /srv/previews
       ASSETS_DIR: /srv/assets
+      ASSETS_HOST_DIR: ${ASSETS_HOST_DIR:-/srv/page-flow/assets}
       LP_RUNTIME_IMAGE: ${LP_RUNTIME_IMAGE:-lp-runtime}
+      INTAKE_IMAGE: ${INTAKE_IMAGE:-page-flow-intake:latest}
       KITS_DIR: /opt/page-flow/kits
       PROJECTS_NETWORK: page-flow_projects
       MAX_DEV_CONTAINERS: ${MAX_DEV_CONTAINERS:-2}

@@ -23,12 +23,13 @@ jobs:
               -t "page-flow/$t:latest" .
           done
           docker buildx build --load -t page-flow/caddy:latest infra/caddy
+          docker buildx build --load -t page-flow-intake:latest infra/intake-image
           for v in $(jq -r '.supported[]' infra/kits.json); do
             docker buildx build --load --secret id=NPM_TOKEN,env=NPM_TOKEN \
               --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
           done
           docker save page-flow/web page-flow/worker page-flow/preview-gateway page-flow/migrate \
-            page-flow/caddy lp-runtime | gzip > images.tar.gz
+            page-flow/caddy lp-runtime page-flow-intake | gzip > images.tar.gz
 
       - name: Copy to VPS
         env:

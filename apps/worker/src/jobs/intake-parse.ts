@@ -1,0 +1,95 @@
+import path from 'node:path';
+import { and, eq, inArray } from 'drizzle-orm';
+import { z } from 'zod';
+import { assets } from '@page-flow/db';
+import { parsedDocSchema, type ParsedDoc } from '@page-flow/shared';
+import { env } from '../env.js';
+import { runOneShot } from '../sandbox/docker.js';
+import type { Ctx } from './run.js';
+
+const PARSE_MEMORY = 512 * 1024 ** 2;
+const PARSE_TIMEOUT_MS = 2 * 60_000;
+const MAX_STDOUT = 1024 ** 2;
+
+const KIND_BY_MIME: Record<string, ParsedDoc['kind']> = {
+  'application/pdf': 'pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'image/png': 'image',
+  'image/jpeg': 'image',
+  'image/webp': 'image',
+  'image/gif': 'image',
+  'image/svg+xml': 'image',
+};
+
+const inputSchema = z.object({
+  projectId: z.uuid(),
+  assetIds: z.array(z.uuid()).min(1).max(20),
+});
+
+// D20 raw upload path; checked so a bad row can never bind another project's file or a path outside raw/.
+const RAW_PATH = /^raw\/([0-9a-f-]{36})\/[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
+
+/**
+ * Extracts text from a project's ready uploads in the intake image (D15).
+ * Errors carry a message fit for the run stream; no document text is logged.
+ */
+export async function parseUploads(
+  ctx: Ctx,
+  input: { projectId: string; assetIds: string[] },
+): Promise<ParsedDoc[]> {
+  const { projectId, assetIds } = inputSchema.parse(input);
+  const ids = [...new Set(assetIds)];
+  const rows = await ctx.db
+    .select({ id: assets.id, mime: assets.mime, path: assets.path, status: assets.status })
+    .from(assets)
+    .where(and(eq(assets.projectId, projectId), inArray(assets.id, ids)));
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  const cmd = ['parse'];
+  const readOnlyBinds: [string, string][] = [];
+  for (const id of ids) {
+    const a = byId.get(id);
+    if (!a) throw new Error(`Upload ${id} was not found in this project.`);
+    if (a.status !== 'ready') throw new Error(`Upload ${id} is not ready (${a.status}).`);
+    const kind = KIND_BY_MIME[a.mime];
+    if (!kind) throw new Error(`Upload ${id} (${a.mime}) cannot be parsed.`);
+    if (RAW_PATH.exec(a.path)?.[1] !== projectId)
+      throw new Error(`Upload ${id} has an invalid path.`);
+    cmd.push(`${id}:${kind}`);
+    readOnlyBinds.push([path.posix.join(env.ASSETS_HOST_DIR, a.path), `/in/${id}`]);
+  }
+
+  const { exitCode, output, stdout } = await runOneShot({
+    projectId,
+    image: env.INTAKE_IMAGE,
+    cmd,
+    readOnlyBinds,
+    memoryBytes: PARSE_MEMORY,
+    timeoutMs: PARSE_TIMEOUT_MS,
+    maxStdoutBytes: MAX_STDOUT,
+  });
+  if (exitCode === 124) {
+    throw new Error(`Reading the uploads timed out after ${PARSE_TIMEOUT_MS / 1000} s.`);
+  }
+  if (stdout === null) throw new Error('Text extracted from the uploads is larger than 1 MB.');
+  if (exitCode !== 0) {
+    throw new Error(`Reading the uploads failed (exit ${exitCode}): ${output.trim().slice(-1000)}`);
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(stdout);
+  } catch {
+    throw new Error('Reading the uploads failed: parser output is not valid JSON.');
+  }
+  const docs = z.array(parsedDocSchema).safeParse(json);
+  if (
+    !docs.success ||
+    docs.data.length !== ids.length ||
+    docs.data.some((d, i) => d.assetId !== ids[i])
+  ) {
+    throw new Error('Reading the uploads failed: invalid parse output.');
+  }
+  ctx.log.info({ projectId, count: docs.data.length }, 'uploads parsed');
+  return docs.data;
+}

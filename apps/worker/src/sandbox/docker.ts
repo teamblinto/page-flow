@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { Writable } from 'node:stream';
 import Docker from 'dockerode';
 import { DEV_CONTAINER_IDLE_MS, SLUG_REGEX } from '@page-flow/shared';
 import { env } from '../env.js';
@@ -76,7 +77,19 @@ function inBuildSlot<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export async function runOneShot(opts: {
+async function waitOrTimeout<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), ms)));
+  try {
+    return await Promise.race([p, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const timeoutNote = (ms: number) => `\n[timed out after ${ms} ms]`;
+
+type KitOneShot = {
   projectId: string;
   slug: string;
   kitVersion: string;
@@ -85,7 +98,102 @@ export async function runOneShot(opts: {
   cmd: string[];
   memoryBytes: number;
   timeoutMs: number;
-}): Promise<{ exitCode: number; output: string }> {
+};
+
+/** A tool image (e.g. INTAKE_IMAGE) with no workspace: inputs are bound read-only, stdout is kept apart from stderr. */
+export type ImageOneShot = {
+  projectId: string;
+  image: string;
+  cmd: string[];
+  /** [host path, container path]; always read-only. */
+  readOnlyBinds: [string, string][];
+  memoryBytes: number;
+  timeoutMs: number;
+  maxStdoutBytes: number;
+};
+
+/** `stdout` is null when it passed `maxStdoutBytes` (the container is then killed). `output` is stderr. */
+export function runOneShot(
+  opts: ImageOneShot,
+): Promise<{ exitCode: number; output: string; stdout: string | null }>;
+export function runOneShot(opts: KitOneShot): Promise<{ exitCode: number; output: string }>;
+export function runOneShot(opts: KitOneShot | ImageOneShot) {
+  return 'image' in opts ? runImageOneShot(opts) : runKitOneShot(opts);
+}
+
+function runImageOneShot(opts: ImageOneShot) {
+  return inBuildSlot(async () => {
+    const container = await docker.createContainer({
+      Image: opts.image,
+      User: '1000:1000',
+      Env: ['HOME=/tmp'],
+      Cmd: opts.cmd,
+      Labels: { [LABEL.project]: opts.projectId, [LABEL.kind]: 'oneshot' },
+      Tty: false,
+      AttachStdout: true,
+      AttachStderr: true,
+      HostConfig: {
+        Binds: opts.readOnlyBinds.map(([host, target]) => `${host}:${target}:ro`),
+        ReadonlyRootfs: true,
+        Tmpfs: { '/tmp': 'rw,nosuid,nodev,noexec,size=64m' },
+        CapDrop: ['ALL'],
+        SecurityOpt: ['no-new-privileges'],
+        NetworkMode: 'none',
+        Memory: opts.memoryBytes,
+        MemorySwap: opts.memoryBytes,
+        PidsLimit: 64,
+        // Output is read from the attach stream; nothing lands in Docker's log files.
+        LogConfig: { Type: 'none', Config: {} },
+      },
+    });
+    try {
+      const stream = await container.attach({ stream: true, stdout: true, stderr: true });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let overflow = false;
+      let stderr = '';
+      docker.modem.demuxStream(
+        stream,
+        new Writable({
+          write(chunk: Buffer, _enc, cb) {
+            size += chunk.length;
+            if (size <= opts.maxStdoutBytes) chunks.push(chunk);
+            else if (!overflow) {
+              overflow = true;
+              chunks.length = 0;
+              void container.kill().catch(() => undefined);
+            }
+            cb();
+          },
+        }),
+        new Writable({
+          write(chunk: Buffer, _enc, cb) {
+            stderr = (stderr + chunk.toString('utf8')).slice(-MAX_OUTPUT);
+            cb();
+          },
+        }),
+      );
+      const ended = new Promise<void>((r) =>
+        stream.once('end', r).once('close', r).once('error', r),
+      );
+      await container.start();
+      const result = await waitOrTimeout(
+        Promise.all([container.wait() as Promise<{ StatusCode: number }>, ended]),
+        opts.timeoutMs,
+      );
+      if (result === 'timeout') {
+        await container.kill().catch(() => undefined);
+        return { exitCode: 124, output: stderr + timeoutNote(opts.timeoutMs), stdout: '' };
+      }
+      const stdout = overflow ? null : Buffer.concat(chunks).toString('utf8');
+      return { exitCode: result[0].StatusCode, output: stderr, stdout };
+    } finally {
+      await container.remove({ force: true }).catch(() => undefined);
+    }
+  });
+}
+
+async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; output: string }> {
   assertMountDir(opts.slug, opts.dir);
   const base = await baseContainer(
     { id: opts.projectId, slug: opts.slug, kitVersion: opts.kitVersion },
@@ -100,20 +208,15 @@ export async function runOneShot(opts: {
     });
     try {
       await container.start();
-      let timer: NodeJS.Timeout | undefined;
-      const timedOut = new Promise<'timeout'>(
-        (r) => (timer = setTimeout(() => r('timeout'), opts.timeoutMs)),
-      );
-      const result = await Promise.race([
+      const result = await waitOrTimeout(
         container.wait() as Promise<{ StatusCode: number }>,
-        timedOut,
-      ]);
-      clearTimeout(timer);
+        opts.timeoutMs,
+      );
       if (result === 'timeout') await container.kill().catch(() => undefined);
       const logs = (await container.logs({ stdout: true, stderr: true })).toString('utf8');
       const output = logs.length > MAX_OUTPUT ? logs.slice(-MAX_OUTPUT) : logs;
       return result === 'timeout'
-        ? { exitCode: 124, output: `${output}\n[timed out after ${opts.timeoutMs} ms]` }
+        ? { exitCode: 124, output: output + timeoutNote(opts.timeoutMs) }
         : { exitCode: result.StatusCode, output };
     } finally {
       await container.remove({ force: true }).catch(() => undefined);

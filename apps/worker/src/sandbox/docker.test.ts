@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertMountDir, runOneShot, startDevContainer } from './docker.js';
@@ -7,6 +8,14 @@ const fake = vi.hoisted(() => ({
   createContainer: vi.fn(),
   getContainer: vi.fn(),
   listContainers: vi.fn(),
+  // Test frames carry a 1-byte channel prefix (1 stdout, 2 stderr) instead of Docker's 8-byte header.
+  modem: {
+    demuxStream: (
+      s: NodeJS.ReadableStream,
+      out: NodeJS.WritableStream,
+      err: NodeJS.WritableStream,
+    ) => s.on('data', (c: Buffer) => (c[0] === 2 ? err : out).write(c.subarray(1))),
+  },
 }));
 
 vi.mock('dockerode', () => ({
@@ -14,6 +23,7 @@ vi.mock('dockerode', () => ({
     createContainer = fake.createContainer;
     getContainer = fake.getContainer;
     listContainers = fake.listContainers;
+    modem = fake.modem;
   },
 }));
 
@@ -105,5 +115,92 @@ describe('kit version and image', () => {
   it("runs a one-shot from the project's kit version", async () => {
     expect(await oneShot('0.0.0-fixture')).toEqual({ exitCode: 0, output: 'ok' });
     expect(fake.createContainer.mock.calls[0]![0].Image).toBe('lp-runtime:0.0.0-fixture');
+  });
+});
+
+describe('image one-shot', () => {
+  const setup = (chunks: [1 | 2, string][], wait: () => Promise<{ StatusCode: number }>) => {
+    const s = new PassThrough();
+    const write = () => {
+      for (const [ch, text] of chunks)
+        s.write(Buffer.concat([Buffer.from([ch]), Buffer.from(text)]));
+      s.end();
+    };
+    const container = {
+      attach: vi.fn(async () => s),
+      start: vi.fn(async () => void setImmediate(write)),
+      wait: vi.fn(wait),
+      kill: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
+    };
+    fake.createContainer.mockResolvedValue(container);
+    return container;
+  };
+
+  const run = (over: Partial<{ maxStdoutBytes: number; timeoutMs: number }> = {}) =>
+    runOneShot({
+      projectId: randomUUID(),
+      image: 'page-flow-intake:latest',
+      cmd: ['parse', 'x'],
+      readOnlyBinds: [['/srv/assets/raw/p/a.pdf', '/in/a']],
+      memoryBytes: 256 * 1024 ** 2,
+      timeoutMs: 10_000,
+      maxStdoutBytes: 1000,
+      ...over,
+    });
+
+  beforeEach(() => vi.clearAllMocks());
+
+  it('runs hardened: no network, read-only rootfs and binds, no env secrets, caps, non-root', async () => {
+    setup([[1, '[]']], async () => ({ StatusCode: 0 }));
+    expect(await run()).toEqual({ exitCode: 0, output: '', stdout: '[]' });
+    const [opts] = fake.createContainer.mock.calls[0]!;
+    expect(opts).toMatchObject({
+      Image: 'page-flow-intake:latest',
+      Cmd: ['parse', 'x'],
+      User: '1000:1000',
+      Env: ['HOME=/tmp'],
+      Tty: false,
+      Labels: { 'page-flow.kind': 'oneshot' },
+      HostConfig: {
+        NetworkMode: 'none',
+        ReadonlyRootfs: true,
+        Binds: ['/srv/assets/raw/p/a.pdf:/in/a:ro'],
+        CapDrop: ['ALL'],
+        SecurityOpt: ['no-new-privileges'],
+        Memory: 256 * 1024 ** 2,
+        MemorySwap: 256 * 1024 ** 2,
+      },
+    });
+    expect(opts.HostConfig.PidsLimit).toBeGreaterThan(0);
+    expect(Object.keys(opts.HostConfig.Tmpfs)).toEqual(['/tmp']);
+  });
+
+  it('keeps stderr out of stdout', async () => {
+    setup(
+      [
+        [2, 'warn'],
+        [1, '{"a":'],
+        [1, '1}'],
+      ],
+      async () => ({ StatusCode: 0 }),
+    );
+    expect(await run()).toEqual({ exitCode: 0, output: 'warn', stdout: '{"a":1}' });
+  });
+
+  it('kills the container and drops stdout over the cap', async () => {
+    const c = setup([[1, 'x'.repeat(1001)]], async () => ({ StatusCode: 137 }));
+    const r = await run();
+    expect(r.stdout).toBeNull();
+    expect(c.kill).toHaveBeenCalled();
+  });
+
+  it('reports a timeout as exit 124 and kills the container', async () => {
+    const c = setup([], () => new Promise(() => undefined));
+    const r = await run({ timeoutMs: 20 });
+    expect(r.exitCode).toBe(124);
+    expect(r.output).toMatch(/timed out after 20 ms/);
+    expect(c.kill).toHaveBeenCalled();
+    expect(c.remove).toHaveBeenCalled();
   });
 });

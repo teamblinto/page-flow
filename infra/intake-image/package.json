@@ -1,0 +1,17 @@
+{
+  "name": "page-flow-intake",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mammoth": "1.13.0",
+    "sharp": "0.35.5",
+    "unpdf": "2.2.1"
+  }
+}

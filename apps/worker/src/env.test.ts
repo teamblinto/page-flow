@@ -10,7 +10,9 @@ const required = {
   WORKSPACES_HOST_DIR: '/w',
   PREVIEWS_DIR: '/p',
   ASSETS_DIR: '/a',
+  ASSETS_HOST_DIR: '/a',
   LP_RUNTIME_IMAGE: 'lp-runtime',
+  INTAKE_IMAGE: 'page-flow-intake:latest',
   PROJECTS_NETWORK: 'projects',
 };
 for (const [k, v] of Object.entries(required)) vi.stubEnv(k, v);
