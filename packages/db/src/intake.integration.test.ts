@@ -35,8 +35,13 @@ describe.skipIf(!url)('intake db contract', () => {
       path: 'p',
     };
     const [a] = await db.insert(assets).values(values).returning();
-    expect(a!.status).toBe('pending');
-    await db.update(assets).set({ status: 'ready' }).where(eq(assets.id, a!.id));
+    expect(a).toMatchObject({ status: 'pending', processedHash: null, processedMime: null });
+    const [ready] = await db
+      .update(assets)
+      .set({ status: 'ready', processedHash: 'p', processedMime: 'image/png' })
+      .where(eq(assets.id, a!.id))
+      .returning();
+    expect(ready).toMatchObject({ hash: 'h', processedHash: 'p' });
     await expect(
       pool.query(`UPDATE assets SET status = 'served' WHERE id = $1`, [a!.id]),
     ).rejects.toMatchObject({ code: '22P02' });

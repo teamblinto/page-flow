@@ -1,5 +1,5 @@
 {
-  "id": "56af3818-98cb-4c26-b454-20eeb9ae6431",
+  "id": "44ddf134-a7f3-4116-8406-07c7c2fec17f",
   "prevId": "8149bcfc-3c7d-4ba1-a229-25cc0e781f83",
   "version": "7",
   "dialect": "postgresql",
@@ -267,6 +267,18 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'pending'"
+        },
+        "processed_hash": {
+          "name": "processed_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processed_mime": {
+          "name": "processed_mime",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_by": {
           "name": "created_by",

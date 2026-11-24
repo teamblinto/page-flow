@@ -174,6 +174,9 @@ export const assets = pgTable(
     path: text('path').notNull(),
     // Only `ready` assets are listed or served; a new upload waits for the worker's `asset-process` job.
     status: assetStatus('status').notNull().default('pending'),
+    // `hash` stays the raw upload's sha256; these describe the served bytes and are set on `ready`.
+    processedHash: text('processed_hash'),
+    processedMime: text('processed_mime'),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },

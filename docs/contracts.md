@@ -121,38 +121,39 @@ export function readVersionFiles(db, { projectId, versionId }): Promise<{ number
 
 `projects.kit_version` is `text NOT NULL` with no default: callers always store an exact version (`kitVersionSchema`), never `latest` (D4). Old dev rows holding `latest` are not backfilled; the worker rejects them before starting a container.
 
-`assets.status` is enum `asset_status` (`pending` | `ready` | `failed`, default `pending`). Rows that existed before migration `0001` stay `pending`: their bytes were never re-encoded, so they are not served until processed. `runs.input` is nullable jsonb holding the kind's input (intake: `IntakeRunInput`), always re-parsed with that kind's schema.
+`assets.status` is enum `asset_status` (`pending` | `ready` | `failed`, default `pending`). `assets.hash` is the raw upload's sha256 (identity and dedupe). `assets.processed_hash` and `assets.processed_mime` (nullable) describe the served bytes and are set when the status becomes `ready`; served paths and `public/assets/` manifest entries use `processed_hash`. Rows that existed before migration `0001` stay `pending`: their bytes were never re-encoded, so they are not served until processed. `runs.input` is nullable jsonb holding the kind's input (intake: `IntakeRunInput`), always re-parsed with that kind's schema.
 
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
 
 ## Environment variables
 
-| Name                                                    | Used by                       | Example                                                                       |
-| ------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------- |
-| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                              |
-| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                      |
-| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                     |
-| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                              |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                       |
-| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; sign-ins from other domains are refused                        |
-| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                              |
-| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                               |
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while `GITHUB_APP_ID` is unset                 |
-| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                   |
-| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                     |
-| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                |
-| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers         |
-| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                               |
-| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                 |
-| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup |
-| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                     |
-| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                               |
-| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`              |
-| `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                          |
-| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                   |
-| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                      |
-| `PORT`                                                  | web 3000, gateway 8080        |                                                                               |
+| Name                                                    | Used by                       | Example                                                                        |
+| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------ |
+| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                               |
+| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                       |
+| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                      |
+| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                               |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                        |
+| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; sign-ins from other domains are refused                         |
+| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                               |
+| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while `GITHUB_APP_ID` is unset                  |
+| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                    |
+| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                      |
+| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                 |
+| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers          |
+| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                                |
+| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                  |
+| `ASSETS_HOST_DIR`                                       | worker                        | required; host path of the same folder, for bind mounts into intake containers |
+| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup  |
+| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                      |
+| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                                |
+| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`               |
+| `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                           |
+| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                    |
+| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                       |
+| `PORT`                                                  | web 3000, gateway 8080        |                                                                                |
 
 Each app parses its own env with Zod at startup and fails fast. A variable is required unless marked optional or given a default (web parses on first use, so `next build` needs none). `migrate` reads only `DATABASE_URL`.
 
@@ -161,7 +162,10 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 ## Filesystem and container conventions
 
 - Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).
-- Uploaded assets: `${ASSETS_DIR}/<projectId>/<sha256>.<ext>` (`assets.path` stores `<projectId>/<sha256>.<ext>`). The worker copies them into the workspace as `public/assets/<sha256>.<ext>`.
+- Uploaded assets (D20): web writes the raw upload to `${ASSETS_DIR}/raw/<projectId>/<hash>.<ext>` (`assets.path` stores `raw/<projectId>/<hash>.<ext>`) and enqueues `asset-process`. Raw files are never served.
+- Processing: the worker never writes through its own read-only `ASSETS_DIR` mount. The `process` container gets the raw file bound read-only, and its only writable mount is `${ASSETS_HOST_DIR}/processed/<projectId>/`, where it writes `<sha256>.<ext>`. The worker then reads that file read-only, recomputes the sha256 and sniffs the type. On a hash mismatch or a type that is not an allowed image type it sets `failed`, otherwise `ready` with `processed_hash` and `processed_mime`.
+- Served bytes: `${ASSETS_DIR}/processed/<projectId>/<processed_hash>.<ext>` (ext from `processed_mime`), only for `ready` assets and only through authenticated routes. The path always comes from the DB, so a stray file in that folder is never served.
+- Versions: a manifest entry `public/assets/<processed_hash>.<ext>` maps to that same sha256 hex (the manifest is `{ path: sha256 hex }` for every file) and must name a `ready` asset of the same project. Materialisation copies those bytes from `${ASSETS_DIR}/processed/`. `createVersion` support is Phase 5.
 - Preview builds: `${PREVIEWS_DIR}/<slug>/<versionNumber>/` and a `current` symlink to the latest.
 - Build directory: `${WORKSPACES_DIR}/.builds/<slug>/<versionNumber>-<jobId>/`, one per `preview-build` job, so a retry or a second worker never shares it. The job materialises the version there (never the live workspace), bind-mounts it at `/workspace` in the one-shot build container, copies `dist` out and removes the directory, on success or failure. The leading `.` keeps it clear of slugs. A project container may mount only `<slug>` or one of that slug's build directories.
 - Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
