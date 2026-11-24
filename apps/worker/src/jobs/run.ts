@@ -15,6 +15,7 @@ import {
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
 import { RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
 import { env } from '../env.js';
+import { resetUnderLease } from './workspace-reset.js';
 
 export type Ctx = { db: Db; boss: PgBoss; log: Logger };
 
@@ -117,11 +118,30 @@ export async function failOrphanedRuns(ctx: Ctx): Promise<void> {
     .update(runs)
     .set({ status: 'failed', error: 'worker restarted during the run', finishedAt: new Date() })
     .where(eq(runs.status, 'running'))
-    .returning({ id: runs.id });
+    .returning({ id: runs.id, projectId: runs.projectId });
   for (const { id } of orphaned) {
     await appendRunEvent(ctx.db, id, { type: 'error', message: 'worker restarted during the run' });
     await appendRunEvent(ctx.db, id, { type: 'status', status: 'failed' });
     await appendRunEvent(ctx.db, id, { type: 'done' });
   }
   if (orphaned.length) ctx.log.warn({ runs: orphaned.map((r) => r.id) }, 'failed orphaned runs');
+
+  for (const { id, projectId } of orphaned) {
+    // The dead run keeps the lease until its TTL runs out; free it so the reset can take it.
+    await releaseProjectLease(ctx.db, { projectId, writer: `run:${id}` });
+    const [project] = await ctx.db
+      .select({ slug: projects.slug })
+      .from(projects)
+      .where(eq(projects.id, projectId));
+    if (!project) continue;
+    const done = await resetUnderLease(ctx, {
+      projectId,
+      slug: project.slug,
+      writer: `reset:orphan:${id}`,
+    }).catch((err: unknown) => {
+      ctx.log.error({ err, projectId }, 'workspace reset after orphaned run failed');
+      return false;
+    });
+    if (!done) await ctx.boss.send(JOBS.workspaceReset, { projectId });
+  }
 }

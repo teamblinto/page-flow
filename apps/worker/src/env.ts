@@ -14,6 +14,7 @@ const schema = z.object({
   WORKSPACES_DIR: z.string().min(1),
   WORKSPACES_HOST_DIR: z.string().min(1),
   PREVIEWS_DIR: z.string().min(1),
+  ASSETS_DIR: z.string().min(1),
   LP_RUNTIME_IMAGE: z.string().min(1),
   PROJECTS_NETWORK: z.string().min(1),
   MAX_DEV_CONTAINERS: z.coerce.number().int().min(1).default(2),

@@ -9,6 +9,7 @@ import { handlePreviewBuild } from './jobs/preview-build.js';
 import { handleRepoCreate } from './jobs/repo-create.js';
 import { failOrphanedRuns, handleRun, type Ctx } from './jobs/run.js';
 import { handleSandboxStart } from './jobs/sandbox-start.js';
+import { handleWorkspaceReset } from './jobs/workspace-reset.js';
 import { reapIdle, syncDevContainers } from './sandbox/docker.js';
 
 const log = pino({ name: 'worker' });
@@ -30,10 +31,10 @@ const queues: Record<JobName, Omit<Queue, 'name'>> = {
 
 function work<N extends JobName>(
   name: N,
-  handler: (data: JobPayloads[N], signal: AbortSignal) => Promise<void>,
+  handler: (data: JobPayloads[N], signal: AbortSignal, jobId: string) => Promise<void>,
 ) {
   return boss.work<JobPayloads[N]>(name, async ([job]) => {
-    if (job) await handler(job.data, job.signal);
+    if (job) await handler(job.data, job.signal, job.id);
   });
 }
 
@@ -48,6 +49,7 @@ await work(JOBS.previewBuild, (data) => handlePreviewBuild(ctx, data));
 await work(JOBS.githubSync, (data) => handleGithubSync(ctx, data));
 await work(JOBS.repoCreate, (data) => handleRepoCreate(ctx, data));
 await work(JOBS.alerts, () => handleAlerts(ctx));
+await work(JOBS.workspaceReset, (data, _signal, jobId) => handleWorkspaceReset(ctx, data, jobId));
 await boss.schedule(JOBS.alerts, '*/5 * * * *');
 
 const reaper = setInterval(() => {
