@@ -1,4 +1,5 @@
 import {
+  ASSET_STATUSES,
   MODEL_ROLES,
   PROJECT_ROLES,
   RUN_KINDS,
@@ -41,6 +42,7 @@ export const runStatus = pgEnum('run_status', RUN_STATUSES);
 export const modelRole = pgEnum('model_role', MODEL_ROLES);
 export const projectRole = pgEnum('project_role', PROJECT_ROLES);
 export const versionSource = pgEnum('version_source', VERSION_SOURCES);
+export const assetStatus = pgEnum('asset_status', ASSET_STATUSES);
 export const pageSpecStatus = pgEnum('page_spec_status', ['proposed', 'approved']);
 export const messageRole = pgEnum('message_role', ['user', 'assistant']);
 export const deploymentStatus = pgEnum('deployment_status', [
@@ -170,6 +172,8 @@ export const assets = pgTable(
     mime: text('mime').notNull(),
     filename: text('filename').notNull(),
     path: text('path').notNull(),
+    // Only `ready` assets are listed or served; a new upload waits for the worker's `asset-process` job.
+    status: assetStatus('status').notNull().default('pending'),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
@@ -227,6 +231,8 @@ export const runs = pgTable(
     kind: runKind('kind').notNull(),
     status: runStatus('status').notNull().default('queued'),
     model: text('model'),
+    // Kind-specific; read back through that kind's schema (intake: intakeRunInputSchema).
+    input: jsonb('input'),
     baseVersionId: uuid('base_version_id').references((): AnyPgColumn => versions.id, {
       onDelete: 'set null',
     }),

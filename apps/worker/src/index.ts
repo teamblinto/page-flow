@@ -33,6 +33,7 @@ const queues: Record<JobName, Omit<Queue, 'name'>> = {
     retryBackoff: false,
     expireInSeconds: 5 * 60,
   },
+  [JOBS.assetProcess]: { ...retried, expireInSeconds: 5 * 60 },
 };
 
 function work<N extends JobName>(

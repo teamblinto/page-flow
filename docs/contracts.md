@@ -10,7 +10,7 @@ apps/worker            Plain Node process: pg-boss jobs, agent runs, Docker cont
 apps/preview-gateway   node:http server: access checks, static previews, dev-server proxy (port 8080)
 packages/shared        Zod schemas, constants, token helpers (no I/O except node:crypto)
 packages/db            Drizzle schema, client, migrations, scoped helpers
-infra/                 Caddy, lp-runtime image (per kit version), kits.json, project-template/, backup script
+infra/                 Caddy, lp-runtime image (per kit version), intake-image/ (page-flow-intake), kits.json, project-template/, backup script
 compose.yaml           The whole platform
 Dockerfile             One multi-stage file; targets: web, worker, preview-gateway, migrate
 ```
@@ -46,10 +46,23 @@ export const JOBS = {
   repoCreate: 'repo-create',       // { projectId: string }
   alerts: 'alerts',                // cron, {}
   workspaceReset: 'workspace-reset', // { projectId: string } — web asks the worker to rewrite the workspace from project_state.base_version_id
+  assetProcess: 'asset-process',   // { projectId: string; assetId: string } — web enqueues it after storing a raw upload
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads; // { 'run': { runId: string }; 'sandbox-start': { projectId: string }; ... } keyed by JOBS values
 export const workspaceResetPayloadSchema; // z.object({ projectId: z.uuid() }); the worker parses the job data with it
+export const assetProcessPayloadSchema;   // z.object({ projectId: z.uuid(), assetId: z.uuid() }); type AssetProcessPayload
+
+export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const; // type AssetStatus; only 'ready' is listed or served
+
+// Intake (D6, D15). All strict: unknown keys are rejected.
+export const intakeRunInputSchema; // type IntakeRunInput = { text?: string /* trimmed, ≤50_000 */; assetIds?: string[] /* uuid, max 20 */ }
+                                   // at least one of non-empty text or ≥1 asset. POST /api/projects/:id/runs with kind 'intake'
+                                   // sends these fields next to `kind`; they are stored in runs.input (jsonb).
+export const parsedDocSchema;      // type ParsedDoc = { assetId: uuid; kind: 'pdf'|'docx'|'image'|'text'; text: string;
+                                   //   truncated: boolean; meta?: { pages?: int; width?: int; height?: int } }
+export const PAGE_BRIEF_SCHEMA_VERSION = 1;
+export const pageBriefSchema;      // type PageBrief; fields and limits in docs/architecture.md (D6). briefs.content holds it.
 
 // Kit catalogue (D2). Parse catalog.json / tokens.json with these before use.
 export const KIT_VERSION_RE;    // exact semver MAJOR.MINOR.PATCH[-prerelease]; no ranges, no 'v', no 'latest', no '+build' (Docker tags cannot hold '+')
@@ -108,6 +121,8 @@ export function readVersionFiles(db, { projectId, versionId }): Promise<{ number
 
 `projects.kit_version` is `text NOT NULL` with no default: callers always store an exact version (`kitVersionSchema`), never `latest` (D4). Old dev rows holding `latest` are not backfilled; the worker rejects them before starting a container.
 
+`assets.status` is enum `asset_status` (`pending` | `ready` | `failed`, default `pending`). Rows that existed before migration `0001` stay `pending`: their bytes were never re-encoded, so they are not served until processed. `runs.input` is nullable jsonb holding the kind's input (intake: `IntakeRunInput`), always re-parsed with that kind's schema.
+
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
 
@@ -131,6 +146,7 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 | `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                               |
 | `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                 |
 | `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup |
+| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                     |
 | `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                               |
 | `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`              |
 | `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                          |
@@ -150,6 +166,7 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 - Build directory: `${WORKSPACES_DIR}/.builds/<slug>/<versionNumber>-<jobId>/`, one per `preview-build` job, so a retry or a second worker never shares it. The job materialises the version there (never the live workspace), bind-mounts it at `/workspace` in the one-shot build container, copies `dist` out and removes the directory, on success or failure. The leading `.` keeps it clear of slugs. A project container may mount only `<slug>` or one of that slug's build directories.
 - Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
 - Container labels: `page-flow.project=<projectId>`, `page-flow.slug=<slug>`, `page-flow.kind=dev|oneshot`.
+- Intake image: source `infra/intake-image/`, image `${INTAKE_IMAGE}` (`page-flow-intake`), built locally or in `deploy.yml`, no registry. Run only through `runOneShot` (network `none`, read-only rootfs, non-root, no capabilities, no secrets, memory/PID caps, timeout, assets read-only, one writable tmpfs/out dir). Commands `parse` (prints `ParsedDoc[]` as JSON) and `process` (image re-encode; SVG rasterised to PNG). The worker caps stdout at 1 MB.
 - Caddy: `app.<root>` → `web:3000`; `*.dev.<root>` and `*.preview.<root>` → `preview-gateway:8080`.
 
 ## Kit and project template (D2, D3, D4)

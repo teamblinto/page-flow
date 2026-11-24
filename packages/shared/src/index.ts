@@ -44,6 +44,7 @@ export const JOBS = {
   repoCreate: 'repo-create',
   alerts: 'alerts',
   workspaceReset: 'workspace-reset',
+  assetProcess: 'asset-process',
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads = {
@@ -54,9 +55,83 @@ export type JobPayloads = {
   'repo-create': { projectId: string };
   alerts: Record<string, never>;
   'workspace-reset': WorkspaceResetPayload;
+  'asset-process': AssetProcessPayload;
 };
 export const workspaceResetPayloadSchema = z.object({ projectId: z.uuid() });
 export type WorkspaceResetPayload = z.infer<typeof workspaceResetPayloadSchema>;
+export const assetProcessPayloadSchema = z.object({ projectId: z.uuid(), assetId: z.uuid() });
+export type AssetProcessPayload = z.infer<typeof assetProcessPayloadSchema>;
+
+export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const;
+export type AssetStatus = (typeof ASSET_STATUSES)[number];
+
+/** Body fields of `POST /api/projects/:id/runs` with `kind: 'intake'`; stored in `runs.input`. */
+export const intakeRunInputSchema = z
+  .strictObject({
+    text: z.string().trim().max(50_000).optional(),
+    assetIds: z.array(z.uuid()).max(20).optional(),
+  })
+  .refine((v) => !!v.text || !!v.assetIds?.length, 'text or at least one asset is required');
+export type IntakeRunInput = z.infer<typeof intakeRunInputSchema>;
+
+/** One upload's extracted text, as the intake image's `parse` command prints it. */
+export const parsedDocSchema = z.strictObject({
+  assetId: z.uuid(),
+  kind: z.enum(['pdf', 'docx', 'image', 'text']),
+  text: z.string(),
+  truncated: z.boolean(),
+  meta: z
+    .strictObject({
+      pages: z.int().nonnegative().optional(),
+      width: z.int().nonnegative().optional(),
+      height: z.int().nonnegative().optional(),
+    })
+    .optional(),
+});
+export type ParsedDoc = z.infer<typeof parsedDocSchema>;
+
+/** D6. A new version adds a new literal plus an upgrade function; v1 is never changed. */
+export const PAGE_BRIEF_SCHEMA_VERSION = 1;
+const str = (max: number) => z.string().min(1).max(max);
+const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).max(max).default([]);
+// Only schemes that cannot run script; no whitespace, so a leading space cannot hide one.
+const CTA_HREF_RE = /^(?:https?:\/\/\S+|mailto:\S+|tel:\S+|#\S*)$/i;
+
+export const pageBriefSchema = z.strictObject({
+  schemaVersion: z.literal(PAGE_BRIEF_SCHEMA_VERSION),
+  businessName: str(200),
+  summary: str(2000),
+  /** The one action the page must drive. */
+  goal: str(500),
+  audience: z.string().max(1000).optional(),
+  tone: z.string().max(300).optional(),
+  primaryCta: z
+    .strictObject({ label: str(60), href: z.string().max(2048).regex(CTA_HREF_RE).optional() })
+    .optional(),
+  keyMessages: list(str(500), 12),
+  offerings: list(z.strictObject({ name: str(200), description: z.string().max(1000) }), 20),
+  proof: list(
+    z.strictObject({
+      kind: z.enum(['testimonial', 'stat', 'logo', 'award', 'other']),
+      text: str(1000),
+      attribution: z.string().max(200).optional(),
+    }),
+    20,
+  ),
+  faqs: list(z.strictObject({ question: str(300), answer: str(2000) }), 20),
+  constraints: list(str(500), 20),
+  /** Gaps intake could not fill. */
+  openQuestions: list(str(500), 20),
+  assetIds: list(z.uuid(), 50),
+  brand: z
+    .strictObject({
+      colors: list(z.string().regex(/^#[0-9a-f]{6}$/i), 8),
+      fonts: list(str(100), 4),
+      logoAssetId: z.uuid().optional(),
+    })
+    .optional(),
+});
+export type PageBrief = z.infer<typeof pageBriefSchema>;
 
 /** Exact semver (semver.org core + prerelease); no ranges, no `v`, no `latest`. No `+build`: Docker tags cannot hold `+`. */
 export const KIT_VERSION_RE =
