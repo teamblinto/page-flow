@@ -278,9 +278,9 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 | ID  | Gap                                                                                       | Owner                          | Due                 | Status  |
 | --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ------------------- | ------- |
 | D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12          | open    |
-| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2           | open    |
-| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2           | open    |
-| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2           | open    |
+| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2           | decided |
+| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2           | decided |
+| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2           | decided |
 | D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1           | decided |
 | D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3           | open    |
 | D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5           | open    |
@@ -296,7 +296,16 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 | D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | open    |
 | D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate | open    |
 | D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4           | open    |
+| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2           | decided |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
+
+**D2 decided (2026-11-24):** `lp-kit` is the npm package `@page-flow/lp-kit`, pinned to exact versions (no ranges), published by the kit workstream to GitHub Packages. CI and deploy authenticate with an `NPM_TOKEN` BuildKit secret only, never in image layers or runtime env. Each version ships `catalog.json` (`{ kitVersion, components: [{ name, whenToUse, propsSchema, exampleProps }] }`, where `propsSchema` is JSON Schema draft 2020-12 generated from the kit's Zod schemas with `z.toJSONSchema`) and `tokens.json` (theme tokens). The worker never imports kit code: its image extracts `catalog.json` and `tokens.json` of every supported version into `${KITS_DIR}/<kitVersion>/`, and it validates props by converting `propsSchema` with Zod 4's `z.fromJSONSchema` (no new dependency). `infra/kits.json` lists the versions (`{ "current": "<semver>", "supported": ["<semver>", ...] }`); `deploy.yml` builds `lp-runtime:<v>` for each supported version with that kit preinstalled.
+
+**D3 decided (2026-11-24):** the project template lives in this repo at `infra/project-template/` (L7), not in a GitHub template repo and not in the kit package, so `generate` never depends on GitHub and the ESLint guard is reviewed here. It is copied into the worker image; `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version set in `package.json`. It holds `index.html`, `src/main.tsx`, `vite.config.ts` (with `server.fs.allow`), `tsconfig.json` and an ESLint flat config that bans `fetch`, `XMLHttpRequest`, `WebSocket`, `eval`, `new Function` and dynamic `import()` of URLs in `src/sections/custom/`.
+
+**D4 decided (2026-11-24):** web env `LP_KIT_VERSION` (exact semver, required, must equal `current` in `infra/kits.json`) is stored in `projects.kit_version` on create. `latest` is never stored; the column becomes NOT NULL with no default. `LP_RUNTIME_IMAGE` becomes the image repository without a tag (default `lp-runtime`; a value with a tag is rejected at startup), and the worker runs `${LP_RUNTIME_IMAGE}:${project.kitVersion}`. Before any container starts, the worker rejects a kit version that is not valid semver or not in `${KITS_DIR}` with a clear error. Existing dev rows holding `latest` are not backfilled; they get that error.
+
+**D22 decided (2026-11-24):** the template `package.json` has no `packageManager` field, and the `lp-runtime` image sets pnpm `manage-package-manager-versions=false` in its global config, so pnpm never tries to download itself during `--network none` builds.
 
 The three diagrams in D1 (chat edit flow, Figma-to-code pipeline, roadmap) appear above only as placeholders; their source images are not in the repo, so they cannot be exported as text until the owner supplies them.
