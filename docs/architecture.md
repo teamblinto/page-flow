@@ -275,28 +275,28 @@ Check these three before building:
 
 Each decision is due before the earliest phase it blocks. No answer is recorded here until the owner decides.
 
-| ID  | Gap                                                                                       | Owner                          | Due                 | Status  |
-| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ------------------- | ------- |
-| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12          | open    |
-| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2           | decided |
-| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2           | decided |
-| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2           | decided |
-| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1           | decided |
-| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3           | open    |
-| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5           | open    |
-| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6           | open    |
-| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13          | open    |
-| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7           | open    |
-| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9           | open    |
-| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8           | open    |
-| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9           | open    |
-| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9           | open    |
-| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3           | open    |
-| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6           | open    |
-| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | open    |
-| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate | open    |
-| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4           | open    |
-| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2           | decided |
+| ID  | Gap                                                                                       | Owner                          | Due                 | Status                       |
+| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ------------------- | ---------------------------- |
+| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12          | open                         |
+| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2           | decided                      |
+| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2           | decided                      |
+| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2           | decided                      |
+| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1           | decided                      |
+| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3           | open                         |
+| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5           | open                         |
+| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6           | open                         |
+| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13          | open                         |
+| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7           | open                         |
+| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9           | open                         |
+| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8           | open                         |
+| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9           | open                         |
+| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9           | open                         |
+| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3           | open                         |
+| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6           | open                         |
+| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | open                         |
+| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate | open                         |
+| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4           | open                         |
+| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2           | decided (amended 2026-11-24) |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 
@@ -306,6 +306,6 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 
 **D4 decided (2026-11-24):** web env `LP_KIT_VERSION` (exact semver, required, must equal `current` in `infra/kits.json`) is stored in `projects.kit_version` on create. `latest` is never stored; the column becomes NOT NULL with no default. `LP_RUNTIME_IMAGE` becomes the image repository without a tag (default `lp-runtime`; a value with a tag is rejected at startup), and the worker runs `${LP_RUNTIME_IMAGE}:${project.kitVersion}`. Before any container starts, the worker rejects a kit version that is not valid semver or not in `${KITS_DIR}` with a clear error. Existing dev rows holding `latest` are not backfilled; they get that error.
 
-**D22 decided (2026-11-24):** the template `package.json` has no `packageManager` field, and the `lp-runtime` image sets pnpm `manage-package-manager-versions=false` in its global config, so pnpm never tries to download itself during `--network none` builds.
+**D22 decided (2026-11-24):** the template `package.json` has no `packageManager` field, and the `lp-runtime` image sets `PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false` (pnpm `verify-deps-before-run=false`) as an image env var, since project containers run with `HOME=/tmp` and would not see a per-user config. Amended 2026-11-24 (P2.3): pnpm 12.18.0 rejects the originally chosen package-manager-version setting in every config source, and the remaining offline hang came from pnpm verifying the project's dependencies (the kit) before `pnpm build`; they live in `/node_modules`, not the project.
 
 The three diagrams in D1 (chat edit flow, Figma-to-code pipeline, roadmap) appear above only as placeholders; their source images are not in the repo, so they cannot be exported as text until the owner supplies them.

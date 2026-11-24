@@ -4,11 +4,9 @@ FROM node:24-slim
 # COREPACK_HOME outside /root so the non-root user can run the prepared pnpm.
 # The first pnpm run downloads its native binary next to the corepack wrapper; do it here so
 # containers started with --network none never need to.
-# D22: pnpm 12.18.0 rejects manage-package-manager-versions (global config.yaml, PNPM_CONFIG_*
-# and pnpm-workspace.yaml), so only the template's missing packageManager field keeps offline
-# builds from hanging. pnpm also hangs offline verifying a project's dependencies (they live in
-# /node_modules, not the project), hence VERIFY_DEPS_BEFORE_RUN=false; an env var because
-# project containers run with HOME=/tmp.
+# D22: the template has no packageManager field, and pnpm must not verify a project's
+# dependencies (they live in /node_modules, not the project) or offline runs hang. An env var
+# because project containers run with HOME=/tmp.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=/opt/corepack \
   PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false
 RUN corepack enable && corepack prepare pnpm@12.18.0 --activate && pnpm --version \

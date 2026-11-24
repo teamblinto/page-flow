@@ -157,6 +157,7 @@ Each app parses its own env with Zod at startup and fails fast.
 - Worker image: `${KITS_DIR}/<kitVersion>/catalog.json` and `${KITS_DIR}/<kitVersion>/tokens.json` for every supported version.
 - Runtime image: `${LP_RUNTIME_IMAGE}:<kitVersion>` per supported version, kit preinstalled. The worker runs the project's `kitVersion` and, before any container starts, rejects a version that fails `kitVersionSchema` or has no `${KITS_DIR}/<kitVersion>/`.
 - Project template: `infra/project-template/` (copied into the worker image). `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version in `package.json`, which has no `packageManager` field (D22).
+- Vite in project containers runs with `--configLoader runner` (template `dev` and `build` scripts; the worker's dev container command must pass it too): the default loader writes into `/node_modules`, which is read-only there.
 
 ## Preview access flow
 
