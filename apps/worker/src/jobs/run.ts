@@ -20,6 +20,7 @@ import { resetUnderLease } from './workspace-reset.js';
 export type Ctx = { db: Db; boss: PgBoss; log: Logger };
 
 const VERSION_WRITE_MARGIN_MS = 5 * 60_000;
+export const RUN_LEASE_MS = RUN_TIME_LIMIT_MS + VERSION_WRITE_MARGIN_MS;
 
 export async function handleRun(
   ctx: Ctx,
@@ -55,7 +56,7 @@ export async function handleRun(
     !(await acquireProjectLease(db, {
       projectId: project.id,
       writer,
-      ttlMs: RUN_TIME_LIMIT_MS + VERSION_WRITE_MARGIN_MS,
+      ttlMs: RUN_LEASE_MS,
     }))
   ) {
     await finish('failed', 'Another edit is in progress on this project. Try again in a moment.');

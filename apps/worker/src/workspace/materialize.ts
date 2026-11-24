@@ -34,11 +34,34 @@ function assetName(p: string): string {
   return name;
 }
 
-/** Builds the tree in a hidden sibling directory, then swaps it into `targetDir`. */
-async function replaceDir(targetDir: string, files: Map<string, string>, assets: string[]) {
+const STAGING_SUFFIX = /^[0-9a-f-]{36}\.(new|old)$/;
+
+/** Removes `.<name>.<uuid>.new|old` siblings that a crash mid-swap left behind. */
+async function removeStaleStaging(targetDir: string) {
+  const parent = path.dirname(targetDir);
+  const prefix = `.${path.basename(targetDir)}.`;
+  const entries = await readdir(parent).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return [];
+    throw err;
+  });
+  for (const e of entries) {
+    if (e.startsWith(prefix) && STAGING_SUFFIX.test(e.slice(prefix.length))) {
+      await rm(path.join(parent, e), { recursive: true, force: true });
+    }
+  }
+}
+
+/** Builds the tree in a hidden sibling directory, then swaps it into `targetDir`. Assets come from `assetsDir`. */
+async function replaceDir(
+  targetDir: string,
+  files: Map<string, string>,
+  assets: string[],
+  assetsDir: string,
+) {
   for (const p of files.keys()) canonical(p);
   const names = assets.map(assetName);
 
+  await removeStaleStaging(targetDir);
   const tag = path.join(path.dirname(targetDir), `.${path.basename(targetDir)}.${randomUUID()}`);
   const tmp = `${tag}.new`;
   const old = `${tag}.old`;
@@ -51,8 +74,7 @@ async function replaceDir(targetDir: string, files: Map<string, string>, assets:
     }
     if (names.length) await mkdir(path.join(tmp, ASSETS_PREFIX), { recursive: true });
     for (const name of names) {
-      // shortcut: reads ${ASSETS_DIR}/<name>, but web uploads to ${ASSETS_DIR}/<projectId>/<name>; change when the owner pins the asset layout in docs/contracts.md.
-      const src = path.join(env.ASSETS_DIR, name);
+      const src = path.join(assetsDir, name);
       if (!(await lstat(src)).isFile()) throw new Error(`asset is not a regular file: ${name}`);
       await copyFile(src, path.join(tmp, ASSETS_PREFIX, name), constants.COPYFILE_EXCL);
     }
@@ -75,7 +97,8 @@ export async function materializeVersion(
   opts: { projectId: string; slug: string; versionId: string; targetDir: string },
 ): Promise<void> {
   const { files, assets } = await readVersionFiles(ctx.db, opts);
-  await replaceDir(opts.targetDir, files, assets);
+  // Same layout as the upload route: ${ASSETS_DIR}/<projectId>/<hash>.<ext>.
+  await replaceDir(opts.targetDir, files, assets, path.join(env.ASSETS_DIR, opts.projectId));
 }
 
 /** Rewrites `${WORKSPACES_DIR}/<slug>/` from project_state.base_version_id, or empties it. Caller holds the lease. */
@@ -92,6 +115,6 @@ export async function resetWorkspace(
   if (state?.versionId) {
     await materializeVersion(ctx, { projectId, slug, versionId: state.versionId, targetDir });
   } else {
-    await replaceDir(targetDir, new Map(), []);
+    await replaceDir(targetDir, new Map(), [], '');
   }
 }

@@ -7,7 +7,7 @@ import { handleAlerts } from './jobs/alerts.js';
 import { handleGithubSync } from './jobs/github-sync.js';
 import { handlePreviewBuild } from './jobs/preview-build.js';
 import { handleRepoCreate } from './jobs/repo-create.js';
-import { failOrphanedRuns, handleRun, type Ctx } from './jobs/run.js';
+import { failOrphanedRuns, handleRun, RUN_LEASE_MS, type Ctx } from './jobs/run.js';
 import { handleSandboxStart } from './jobs/sandbox-start.js';
 import { handleWorkspaceReset } from './jobs/workspace-reset.js';
 import { reapIdle, syncDevContainers } from './sandbox/docker.js';
@@ -26,7 +26,13 @@ const queues: Record<JobName, Omit<Queue, 'name'>> = {
   [JOBS.githubSync]: { ...retried, retryLimit: 10 },
   [JOBS.repoCreate]: { ...retried, retryLimit: 10 },
   [JOBS.alerts]: { retryLimit: 0, expireInSeconds: 120 },
-  [JOBS.workspaceReset]: { ...retried, expireInSeconds: 5 * 60 },
+  // A busy reset retries once a minute until a run's lease has had time to expire.
+  [JOBS.workspaceReset]: {
+    retryLimit: Math.ceil(RUN_LEASE_MS / 60_000) + 1,
+    retryDelay: 60,
+    retryBackoff: false,
+    expireInSeconds: 5 * 60,
+  },
 };
 
 function work<N extends JobName>(

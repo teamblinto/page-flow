@@ -75,7 +75,7 @@ describe.skipIf(!url)('workspace materialiser', () => {
     });
     await mkdir(env.WORKSPACES_DIR);
     await mkdir(env.ASSETS_DIR);
-    await writeFile(path.join(env.ASSETS_DIR, 'abc.png'), assetBytes);
+    await writeFile(path.join(env.ASSETS_DIR, 'abc.png'), 'decoy outside any project');
     await db.insert(user).values({ id: userId, name: 'Owner', email: `${userId}@example.com` });
   });
 
@@ -84,19 +84,25 @@ describe.skipIf(!url)('workspace materialiser', () => {
     await rm(base, { recursive: true, force: true });
   });
 
+  const withAsset = async (versionId: string) => {
+    const [row] = await db.select().from(versions).where(eq(versions.id, versionId));
+    await db
+      .update(versions)
+      .set({ manifest: { ...row!.manifest, 'public/assets/abc.png': 'abc' } })
+      .where(eq(versions.id, versionId));
+  };
+
   it('round-trips a version byte for byte, assets included', async () => {
     const { projectId, slug } = await newProject();
+    await mkdir(path.join(env.ASSETS_DIR, projectId));
+    await writeFile(path.join(env.ASSETS_DIR, projectId, 'abc.png'), assetBytes);
     const files = {
       'index.html': '<!doctype html>\n<div id="root"></div>\n',
       'src/App.tsx': 'export default () => <h1>Grüße · 你好 · 🚀</h1>;\r\n',
       'src/sections/custom/Deep.tsx': '',
     };
     const v = await version(projectId, files);
-    const [row] = await db.select().from(versions).where(eq(versions.id, v.id));
-    await db
-      .update(versions)
-      .set({ manifest: { ...row!.manifest, 'public/assets/abc.png': 'abc' } })
-      .where(eq(versions.id, v.id));
+    await withAsset(v.id);
 
     const targetDir = path.join(base, 'out', slug);
     await materializeVersion(ctx, { projectId, slug, versionId: v.id, targetDir });
@@ -111,6 +117,21 @@ describe.skipIf(!url)('workspace materialiser', () => {
       true,
     );
     expect(await readdir(path.join(base, 'out'))).toEqual([slug]);
+  });
+
+  it("never reads another project's assets", async () => {
+    const { projectId: owner } = await newProject();
+    await mkdir(path.join(env.ASSETS_DIR, owner));
+    await writeFile(path.join(env.ASSETS_DIR, owner, 'abc.png'), assetBytes);
+    const { projectId, slug } = await newProject();
+    const v = await version(projectId, { 'src/a.ts': 'a' });
+    await withAsset(v.id);
+
+    const targetDir = path.join(base, 'foreign', slug);
+    await expect(
+      materializeVersion(ctx, { projectId, slug, versionId: v.id, targetDir }),
+    ).rejects.toThrow(/ENOENT/);
+    expect(await readdir(path.join(base, 'foreign'))).toEqual([]);
   });
 
   it.each(['src/../../evil.ts', 'src/./a.ts', 'public/assets/../../../evil.png'])(
@@ -151,6 +172,24 @@ describe.skipIf(!url)('workspace materialiser', () => {
       .from(projectState)
       .where(eq(projectState.projectId, projectId));
     expect(state!.writer).toBeNull();
+  });
+
+  it('reset removes staging directories a crash left behind for that slug only', async () => {
+    const { projectId, slug } = await newProject();
+    await version(projectId, { 'src/a.ts': 'a1' });
+    const stale = [`.${slug}.${randomUUID()}.new`, `.${slug}.${randomUUID()}.old`];
+    const other = `.x${slug}.${randomUUID()}.new`;
+    for (const d of [...stale, other]) {
+      await mkdir(path.join(env.WORKSPACES_DIR, d, 'src'), { recursive: true });
+      await writeFile(path.join(env.WORKSPACES_DIR, d, 'src/a.ts'), 'half');
+    }
+
+    await handleWorkspaceReset(ctx, { projectId }, randomUUID());
+
+    const left = await readdir(env.WORKSPACES_DIR);
+    for (const d of stale) expect(left).not.toContain(d);
+    expect(left).toContain(other);
+    expect(await listFiles(workspace(slug))).toEqual(['src/a.ts']);
   });
 
   it('workspace-reset empties the workspace when there is no version', async () => {
