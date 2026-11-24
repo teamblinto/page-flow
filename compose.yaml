@@ -90,12 +90,14 @@ services:
       WORKSPACES_DIR: /srv/workspaces
       WORKSPACES_HOST_DIR: ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}
       PREVIEWS_DIR: /srv/previews
+      ASSETS_DIR: /srv/assets
       LP_RUNTIME_IMAGE: ${LP_RUNTIME_IMAGE:-lp-runtime:latest}
       PROJECTS_NETWORK: page-flow_projects
       MAX_DEV_CONTAINERS: ${MAX_DEV_CONTAINERS:-2}
     volumes:
       - ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}:/srv/workspaces
       - ${PREVIEWS_HOST_DIR:-/srv/page-flow/previews}:/srv/previews
+      - ${ASSETS_HOST_DIR:-/srv/page-flow/assets}:/srv/assets:ro
     networks: [backend, docker]
     depends_on:
       postgres: { condition: service_healthy }
