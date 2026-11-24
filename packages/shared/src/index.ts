@@ -78,7 +78,7 @@ export type IntakeRunInput = z.infer<typeof intakeRunInputSchema>;
 export const parsedDocSchema = z.strictObject({
   assetId: z.uuid(),
   kind: z.enum(['pdf', 'docx', 'image', 'text']),
-  text: z.string(),
+  text: z.string().max(1_000_000),
   truncated: z.boolean(),
   meta: z
     .strictObject({
@@ -92,10 +92,12 @@ export type ParsedDoc = z.infer<typeof parsedDocSchema>;
 
 /** D6. A new version adds a new literal plus an upgrade function; v1 is never changed. */
 export const PAGE_BRIEF_SCHEMA_VERSION = 1;
-const str = (max: number) => z.string().min(1).max(max);
+const str = (max: number) => z.string().trim().min(1).max(max);
 const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).max(max).default([]);
-// Only schemes that cannot run script; no whitespace, so a leading space cannot hide one.
-const CTA_HREF_RE = /^(?:https?:\/\/\S+|mailto:\S+|tel:\S+|#\S*)$/i;
+// Only schemes that cannot run script; no whitespace or control characters, which browsers strip to reveal one.
+const CTA_HREF_RE =
+  // eslint-disable-next-line no-control-regex -- the class exists to reject control characters
+  /^(?:https?:\/\/[^\s\x00-\x1f]+|mailto:[^\s\x00-\x1f]+|tel:[^\s\x00-\x1f]+|#[^\s\x00-\x1f]*)$/i;
 
 export const pageBriefSchema = z.strictObject({
   schemaVersion: z.literal(PAGE_BRIEF_SCHEMA_VERSION),
