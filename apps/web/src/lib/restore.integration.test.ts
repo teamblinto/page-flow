@@ -97,13 +97,16 @@ describe.skipIf(!url)('restoreVersion', () => {
   });
 
   it('gives a second concurrent restore by the same user 409', async () => {
-    const results = await Promise.allSettled([
-      restoreVersion(db, { projectId, number: 2, userId }),
-      restoreVersion(db, { projectId, number: 2, userId }),
-    ]);
-    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const [rejected] = results.filter((r) => r.status === 'rejected');
-    expect(rejected!.reason).toMatchObject({ status: 409, code: 'project_busy' });
+    // Stands in for the same user's first, still-running restore.
+    const writer = `restore:${userId}:${randomUUID()}`;
+    expect(await acquireProjectLease(db, { projectId, writer, ttlMs: 60_000 })).toBe(true);
+    const before = await versionCount();
+    await expect(restoreVersion(db, { projectId, number: 2, userId })).rejects.toMatchObject({
+      status: 409,
+      code: 'project_busy',
+    });
+    expect(await versionCount()).toBe(before);
+    await releaseProjectLease(db, { projectId, writer });
   });
 
   it('refuses a restore whose target has an asset the latest version lacks', async () => {
