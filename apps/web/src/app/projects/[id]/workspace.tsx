@@ -6,6 +6,8 @@ import { DEV_CONTAINER_IDLE_MS, type RunEvent } from '@page-flow/shared';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import { BriefPanel } from './brief-panel';
+import { describe, post } from './run-client';
 
 type Entry = { role: 'user' | 'assistant' | 'event'; text: string };
 
@@ -14,38 +16,6 @@ const WIDTHS = {
   tablet: { width: '768px', icon: Tablet },
   mobile: { width: '390px', icon: Smartphone },
 } as const;
-
-async function post<T>(url: string, body: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-  return data;
-}
-
-function describe(e: RunEvent): string | null {
-  switch (e.type) {
-    case 'status':
-      return `Status: ${e.status}`;
-    case 'tool_call':
-      return `Tool: ${e.name}`;
-    case 'tool_result':
-      return e.isError ? 'Tool failed' : null;
-    case 'file_diff':
-      return `Changed ${e.path}`;
-    case 'check_result':
-      return e.ok ? 'Checks passed' : `Checks failed: ${e.errors.join('; ')}`;
-    case 'version_created':
-      return `Version ${e.number} saved`;
-    case 'error':
-      return `Error: ${e.message}`;
-    default:
-      return null;
-  }
-}
 
 export function Workspace({
   projectId,
@@ -63,6 +33,7 @@ export function Workspace({
   const [error, setError] = useState<string | null>(null);
   const [iframeSrc, setIframeSrc] = useState<string | null>(null);
   const [device, setDevice] = useState<keyof typeof WIDTHS>('desktop');
+  const [tab, setTab] = useState<'chat' | 'brief'>('chat');
   const source = useRef<EventSource | null>(null);
 
   useEffect(() => () => source.current?.close(), []);
@@ -137,55 +108,74 @@ export function Workspace({
 
   return (
     <div className="grid h-screen grid-cols-[minmax(320px,400px)_1fr]">
-      <section className="flex min-h-0 flex-col border-r" aria-label="Chat">
-        <header className="border-b px-4 py-3 font-semibold">{projectName}</header>
-        <ol className="flex-1 space-y-3 overflow-y-auto p-4 text-sm" aria-live="polite">
-          {entries.map((entry, i) => (
-            <li
-              key={i}
-              className={cn(
-                'whitespace-pre-wrap',
-                entry.role === 'user' &&
-                  'bg-primary text-primary-foreground ml-8 rounded-lg px-3 py-2',
-                entry.role === 'assistant' && 'bg-muted mr-8 rounded-lg px-3 py-2',
-                entry.role === 'event' && 'text-muted-foreground text-xs',
-              )}
+      <section className="flex min-h-0 flex-col border-r" aria-label="Project">
+        <header className="flex items-center gap-1 border-b px-4 py-2">
+          <span className="mr-auto font-semibold">{projectName}</span>
+          {(['chat', 'brief'] as const).map((t) => (
+            <Button
+              key={t}
+              variant={tab === t ? 'secondary' : 'ghost'}
+              size="sm"
+              aria-pressed={tab === t}
+              onClick={() => setTab(t)}
             >
-              {entry.text}
-            </li>
-          ))}
-        </ol>
-        <form onSubmit={onSend} className="flex flex-col gap-2 border-t p-4">
-          {error && (
-            <p role="alert" className="text-destructive text-sm">
-              {error}
-            </p>
-          )}
-          <Textarea
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            placeholder="Describe a change…"
-            aria-label="Message"
-            maxLength={10_000}
-          />
-          <div className="flex gap-2">
-            <select
-              value={kind}
-              onChange={(e) => setKind(e.target.value)}
-              aria-label="Run kind"
-              className="border-input rounded-md border bg-transparent px-2 text-sm"
-            >
-              {runKinds.map((k) => (
-                <option key={k} value={k}>
-                  {k}
-                </option>
-              ))}
-            </select>
-            <Button type="submit" disabled={running} className="flex-1">
-              {running ? 'Running…' : 'Send'}
+              {t === 'chat' ? 'Chat' : 'Brief'}
             </Button>
-          </div>
-        </form>
+          ))}
+        </header>
+        {/* Both panes stay mounted so switching tabs keeps drafts and open streams. */}
+        <div hidden={tab !== 'brief'} className="flex min-h-0 flex-1 flex-col">
+          <BriefPanel projectId={projectId} />
+        </div>
+        <div hidden={tab !== 'chat'} className="flex min-h-0 flex-1 flex-col">
+          <ol className="flex-1 space-y-3 overflow-y-auto p-4 text-sm" aria-live="polite">
+            {entries.map((entry, i) => (
+              <li
+                key={i}
+                className={cn(
+                  'whitespace-pre-wrap',
+                  entry.role === 'user' &&
+                    'bg-primary text-primary-foreground ml-8 rounded-lg px-3 py-2',
+                  entry.role === 'assistant' && 'bg-muted mr-8 rounded-lg px-3 py-2',
+                  entry.role === 'event' && 'text-muted-foreground text-xs',
+                )}
+              >
+                {entry.text}
+              </li>
+            ))}
+          </ol>
+          <form onSubmit={onSend} className="flex flex-col gap-2 border-t p-4">
+            {error && (
+              <p role="alert" className="text-destructive text-sm">
+                {error}
+              </p>
+            )}
+            <Textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="Describe a change…"
+              aria-label="Message"
+              maxLength={10_000}
+            />
+            <div className="flex gap-2">
+              <select
+                value={kind}
+                onChange={(e) => setKind(e.target.value)}
+                aria-label="Run kind"
+                className="border-input rounded-md border bg-transparent px-2 text-sm"
+              >
+                {runKinds.map((k) => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+              <Button type="submit" disabled={running} className="flex-1">
+                {running ? 'Running…' : 'Send'}
+              </Button>
+            </div>
+          </form>
+        </div>
       </section>
 
       <section className="bg-muted/40 flex min-h-0 flex-col" aria-label="Preview">
