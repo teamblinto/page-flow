@@ -1,4 +1,14 @@
-import type { RunEvent } from '@page-flow/shared';
+import { type RunEvent, runEventSchema } from '@page-flow/shared';
+
+/** One SSE message as a run event, or null if it is not valid JSON or not a known event. */
+export function parseRunEvent(data: string): RunEvent | null {
+  try {
+    const r = runEventSchema.safeParse(JSON.parse(data));
+    return r.success ? r.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function post<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, {

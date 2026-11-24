@@ -118,6 +118,13 @@ export type Issue = { path: string; message: string };
 export const toIssues = (issues: readonly { path: PropertyKey[]; message: string }[]): Issue[] =>
   issues.map((i) => ({ path: i.path.map(String).join('.'), message: i.message }));
 
+/** Messages for a field and anything nested under it, joined for display. */
+export const issueFor = (issues: Issue[], path: string) =>
+  issues
+    .filter((i) => i.path === path || i.path.startsWith(`${path}.`))
+    .map((i) => i.message)
+    .join(' ') || undefined;
+
 export function buildIntakeInput(text: string, assetIds: string[]) {
   const input: IntakeRunInput = {};
   if (text.trim()) input.text = text.trim();

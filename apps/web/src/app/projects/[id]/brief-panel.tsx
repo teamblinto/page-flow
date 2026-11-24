@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { type AssetStatus, type RunEvent, pageBriefSchema } from '@page-flow/shared';
+import { type AssetStatus, pageBriefSchema } from '@page-flow/shared';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -11,10 +11,11 @@ import {
   PROOF_KINDS,
   buildIntakeInput,
   formToBrief,
+  issueFor,
   toForm,
   toIssues,
 } from './brief-form';
-import { describe, post } from './run-client';
+import { describe, parseRunEvent, post } from './run-client';
 
 type Upload = { id: string; filename: string; status?: AssetStatus };
 
@@ -25,22 +26,30 @@ const STATUS_TEXT: Record<AssetStatus | 'accepted', string> = {
   accepted: 'Uploaded',
 };
 
+type FieldProps = { id: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string };
+
 function Field({
   label,
-  invalid,
+  error,
   children,
 }: {
   label: string;
-  invalid?: boolean;
-  children: (props: { id: string; 'aria-invalid'?: boolean }) => React.ReactNode;
+  error?: string;
+  children: (props: FieldProps) => React.ReactNode;
 }) {
   const id = useId();
+  const errorId = `${id}-error`;
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm font-medium">
         {label}
       </label>
-      {children({ id, ...(invalid ? { 'aria-invalid': true } : {}) })}
+      {children(error ? { id, 'aria-invalid': true, 'aria-describedby': errorId } : { id })}
+      {error && (
+        <p id={errorId} className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -70,6 +79,14 @@ export function BriefPanel({ projectId }: { projectId: string }) {
   const [briefIssues, setBriefIssues] = useState<Issue[]>([]);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  // Raw JSON of a stored brief that fails the schema; shown read-only so it is not silently lost.
+  const [stale, setStale] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  // Mirrored into a ref because the stream callback outlives the render that created it.
+  const dirtyRef = useRef(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
   const source = useRef<EventSource | null>(null);
 
   const loadBrief = useCallback(
@@ -84,11 +101,9 @@ export function BriefPanel({ projectId }: { projectId: string }) {
           if (!brief) return;
           const parsed = pageBriefSchema.safeParse(brief.content);
           setForm(toForm(parsed.success ? parsed.data : null));
-          setBriefIssues(
-            parsed.success
-              ? []
-              : [{ path: '', message: 'The stored brief does not match the current schema.' }],
-          );
+          setStale(parsed.success ? null : JSON.stringify(brief.content, null, 2));
+          setBriefIssues([]);
+          setDirty(false);
         })
         .catch(() => setBriefIssues([{ path: '', message: 'Could not load the brief.' }])),
     [projectId],
@@ -96,8 +111,9 @@ export function BriefPanel({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     void loadBrief();
-    return () => source.current?.close();
   }, [loadBrief]);
+
+  useEffect(() => () => source.current?.close(), []);
 
   async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
@@ -135,15 +151,28 @@ export function BriefPanel({ projectId }: { projectId: string }) {
       const es = new EventSource(`/api/runs/${runId}/events`);
       source.current = es;
       es.onmessage = (msg: MessageEvent<string>) => {
-        const event = JSON.parse(msg.data) as RunEvent;
+        const event = parseRunEvent(msg.data);
+        if (!event) return;
         if (event.type === 'done') {
           es.close();
           setRunning(false);
-          void loadBrief();
+          if (
+            !dirtyRef.current ||
+            confirm('Intake produced a new brief. Discard your unsaved edits and load it?')
+          )
+            void loadBrief();
           return;
         }
         const line = describe(event);
         if (line) setLog((prev) => [...prev, line]);
+      };
+      es.onerror = () => {
+        es.close();
+        setRunning(false);
+        setIntakeIssues((prev) => [
+          ...prev,
+          { path: '', message: 'Lost the connection to the intake run.' },
+        ]);
       };
     } catch (err) {
       const msg = (err as Error).message;
@@ -163,6 +192,7 @@ export function BriefPanel({ projectId }: { projectId: string }) {
     setSaved(null);
     const brief = formToBrief(form);
     if (!brief.success) return setBriefIssues(toIssues(brief.error.issues));
+    if (stale && !confirm('Replace the stored brief? Its current content will be lost.')) return;
     setBriefIssues([]);
     setSaving(true);
     try {
@@ -186,6 +216,8 @@ export function BriefPanel({ projectId }: { projectId: string }) {
         return;
       }
       setRevision(data.brief?.revision ?? null);
+      setStale(null);
+      setDirty(false);
       setSaved(`Saved revision ${data.brief?.revision}.`);
     } catch {
       setBriefIssues([{ path: '', message: 'Save failed: network error.' }]);
@@ -194,11 +226,13 @@ export function BriefPanel({ projectId }: { projectId: string }) {
     }
   }
 
-  const set = <K extends keyof BriefForm>(key: K, value: BriefForm[K]) =>
+  const set = <K extends keyof BriefForm>(key: K, value: BriefForm[K]) => {
+    setDirty(true);
     setForm((f) => ({ ...f, [key]: value }));
-  const bad = (p: string) => briefIssues.some((i) => i.path === p || i.path.startsWith(`${p}.`));
+  };
+  const bad = (p: string) => issueFor(briefIssues, p);
   const text1 = (key: 'businessName' | 'goal' | 'audience' | 'tone', label: string) => (
-    <Field label={label} invalid={bad(key)}>
+    <Field label={label} error={bad(key)}>
       {(p) => <Input {...p} value={form[key]} onChange={(e) => set(key, e.target.value)} />}
     </Field>
   );
@@ -207,7 +241,7 @@ export function BriefPanel({ projectId }: { projectId: string }) {
     label: string,
     path: string = key,
   ) => (
-    <Field label={label} invalid={bad(path)}>
+    <Field label={label} error={bad(path)}>
       {(p) => <Textarea {...p} value={form[key]} onChange={(e) => set(key, e.target.value)} />}
     </Field>
   );
@@ -317,17 +351,32 @@ export function BriefPanel({ projectId }: { projectId: string }) {
         <h2 id="brief-heading" className="font-semibold">
           Brief {revision !== null && <span className="text-muted-foreground">rev {revision}</span>}
         </h2>
+        {stale !== null && (
+          <div className="flex flex-col gap-1">
+            <p role="alert" className="text-destructive">
+              The stored brief does not match the current schema. Its content is shown below; saving
+              replaces it.
+            </p>
+            <pre
+              aria-label="Stored brief (read-only)"
+              tabIndex={0}
+              className="bg-muted max-h-60 overflow-auto rounded-md p-2 text-xs whitespace-pre-wrap"
+            >
+              {stale}
+            </pre>
+          </div>
+        )}
         {text1('businessName', 'Business name')}
         {area('summary', 'Summary')}
         {text1('goal', 'Goal')}
         {text1('audience', 'Audience')}
         {text1('tone', 'Tone')}
-        <Field label="Primary CTA label" invalid={bad('primaryCta.label')}>
+        <Field label="Primary CTA label" error={bad('primaryCta.label')}>
           {(p) => (
             <Input {...p} value={form.ctaLabel} onChange={(e) => set('ctaLabel', e.target.value)} />
           )}
         </Field>
-        <Field label="Primary CTA link" invalid={bad('primaryCta.href')}>
+        <Field label="Primary CTA link" error={bad('primaryCta.href')}>
           {(p) => (
             <Input {...p} value={form.ctaHref} onChange={(e) => set('ctaHref', e.target.value)} />
           )}
@@ -335,7 +384,7 @@ export function BriefPanel({ projectId }: { projectId: string }) {
         {area('keyMessages', 'Key messages (one per line)')}
         {rows('offerings', 'Offering', { name: '', description: '' }, (row, update, n) => (
           <>
-            <Field label={`Offering ${n + 1} name`} invalid={bad(`offerings.${n}.name`)}>
+            <Field label={`Offering ${n + 1} name`} error={bad(`offerings.${n}.name`)}>
               {(p) => (
                 <Input {...p} value={row.name} onChange={(e) => update({ name: e.target.value })} />
               )}
@@ -369,7 +418,7 @@ export function BriefPanel({ projectId }: { projectId: string }) {
                 </select>
               )}
             </Field>
-            <Field label={`Proof ${n + 1} text`} invalid={bad(`proof.${n}.text`)}>
+            <Field label={`Proof ${n + 1} text`} error={bad(`proof.${n}.text`)}>
               {(p) => (
                 <Textarea
                   {...p}
@@ -391,7 +440,7 @@ export function BriefPanel({ projectId }: { projectId: string }) {
         ))}
         {rows('faqs', 'FAQ', { question: '', answer: '' }, (row, update, n) => (
           <>
-            <Field label={`FAQ ${n + 1} question`} invalid={bad(`faqs.${n}.question`)}>
+            <Field label={`FAQ ${n + 1} question`} error={bad(`faqs.${n}.question`)}>
               {(p) => (
                 <Input
                   {...p}
@@ -400,7 +449,7 @@ export function BriefPanel({ projectId }: { projectId: string }) {
                 />
               )}
             </Field>
-            <Field label={`FAQ ${n + 1} answer`} invalid={bad(`faqs.${n}.answer`)}>
+            <Field label={`FAQ ${n + 1} answer`} error={bad(`faqs.${n}.answer`)}>
               {(p) => (
                 <Textarea
                   {...p}

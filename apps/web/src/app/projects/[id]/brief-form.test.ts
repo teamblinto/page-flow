@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type PageBrief, pageBriefSchema } from '@page-flow/shared';
-import { buildIntakeInput, emptyForm, formToBrief, toIssues, toForm } from './brief-form';
+import { buildIntakeInput, emptyForm, formToBrief, issueFor, toIssues, toForm } from './brief-form';
 
 const ID = '3f1c2b9e-8d4a-4c1e-9b2f-1a2b3c4d5e6f';
 
@@ -60,6 +60,19 @@ describe('brief form', () => {
 
   it('starts empty when there is no brief', () => {
     expect(toForm(null)).toEqual(emptyForm());
+  });
+});
+
+describe('issueFor', () => {
+  const issues = [
+    { path: 'goal', message: 'Too short' },
+    { path: 'offerings.0.name', message: 'Required' },
+    { path: 'goalie', message: 'Other field' },
+  ];
+  it('matches the field and nested paths only', () => {
+    expect(issueFor(issues, 'goal')).toBe('Too short');
+    expect(issueFor(issues, 'offerings')).toBe('Required');
+    expect(issueFor(issues, 'summary')).toBeUndefined();
   });
 });
 
