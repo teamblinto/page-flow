@@ -1,0 +1,494 @@
+# Page Flow Implementation Plan
+
+> **For agentic workers:** Execute one task at a time with superpowers:subagent-driven-development (recommended) or superpowers:executing-plans. Track progress with the checkbox (`- [ ]`) lists. Before you start any task, read `docs/architecture.md`, `docs/contracts.md` and the whole phase that holds your task.
+
+**Goal:** Take the existing Page Flow scaffold to a working MVP: brief → plan → generate → preview → chat edit → version → GitHub mirror → shared preview. Then add the visual editor (roadmap Phase 2).
+
+**Architecture:** One Docker Compose stack on an 8 GB VPS: Caddy, a Next.js web app (UI and REST API), one Node worker (pg-boss jobs, agent runs, Docker control), a preview gateway and Postgres. Web and worker meet only in Postgres. Only the worker reaches Docker. Generated sites are React + TypeScript + Vite + Tailwind projects built from `lp-kit` components and run in hardened `lp-runtime` containers.
+
+**Tech stack (fixed by the docs, add nothing):** TypeScript 6.0.x strict, Node 24, pnpm 12, Next.js 16 App Router, React, Tailwind, shadcn/ui, Postgres + Drizzle, pg-boss, `LISTEN/NOTIFY` + SSE, Better Auth (Google Workspace), Vercel AI SDK, `@babel/parser` + `recast` + Prettier, `unpdf`, `mammoth`, `sharp`, Docker (runc) through a socket proxy, Caddy, Vitest, ESLint 9.x, GitHub Actions, restic.
+
+**Spec (source of truth):** [docs/architecture.md](docs/architecture.md) says _why_. [docs/contracts.md](docs/contracts.md) pins _what_ (names, env vars, ports, paths). This plan only sequences them. If this plan and the docs disagree, the docs win. Raise the conflict as a gap (section 4). Do not resolve it in code.
+
+---
+
+## 1. Global constraints
+
+Every task includes these. They are copied from the docs.
+
+- TypeScript strict everywhere. Packages build with `tsc` to `dist/` (ESM, NodeNext). Import them as `@page-flow/shared` and `@page-flow/db`.
+- TypeScript stays on 6.0.x and ESLint on 9.x. Do not upgrade either.
+- No new infrastructure: no Redis, no broker, no vector database, no registry, no headless browser on the VPS, no gVisor.
+- Every `/api` route uses the `route()` wrapper in `apps/web/src/lib/api.ts`, except `auth/[...all]`, `health` and `webhooks/github`. `apps/web/src/lib/api-coverage.test.ts` enforces this.
+- API bodies are JSON only, validated with Zod. Writes whose `Origin` is not `APP_URL` are rejected. GET has no side effects.
+- Every route and every job checks project access with `assertProjectAccess` / `getProjectRole`. Every project table has `project_id` and is read through scoped queries.
+- The worker has no HTTP API. Provider keys and the GitHub App key live only in the worker's environment.
+- One writer per project: take `project_state` through `acquireProjectLease` / `releaseProjectLease` before writing workspace files or creating a version.
+- `versions` history is linear (`UNIQUE (project_id, number)`, `UNIQUE (project_id, parent_id)`). Restore creates a new version. Nothing is rewritten.
+- At most one running run per project (partial unique index `runs_one_active_per_project_uq`).
+- Agent guardrails are enforced in code, not in prompts: no shell tool, no network tool, the path allow-list, 12 steps per run, 3 repair attempts, token/cost/time budgets per run, a daily budget per user.
+- Project containers run non-root with a read-only root filesystem, no capabilities, no network (or the internal `projects` network for dev servers), and memory and PID caps. They hold no secrets.
+- Memory budget: at most 2 dev containers (512 MB each) and 1 build slot (1.2 GB) at a time.
+- Each app parses its own env with Zod at startup and fails fast. Every new env var goes into `docs/contracts.md` and `.env.example` in the same PR.
+- Comments explain _why_ only. A known limit gets `// shortcut: <the limit>, <when to upgrade>`.
+
+## 2. Review focus
+
+These are the failure modes the docs imply but no task's happy path tests. Each one is pinned by a test in the task named.
+
+1. **Two writers at once.** A restore, draft commit or AI run starts while another holds the lease. Expected: the second one is refused with a clear message, and neither corrupts the workspace or the version chain. Today `POST .../versions/:n/restore` skips the lease and never updates `project_state`. _Test: P1.3._
+2. **Worker dies or a run fails mid-edit.** Expected: the workspace matches the last version again (docs: "After a crash the workspace is rebuilt from the last version"; "restored to the last version"). Today it is left half-edited (`run.ts` shortcut). _Tests: P1.2, P6.5._
+3. **Preview built from the wrong files.** A later edit lands before an earlier version's build runs. Expected: version N's build contains exactly version N's manifest. Today the build uses the live workspace (`preview-build.ts` shortcut). _Test: P1.4._
+4. **Hostile client material.** Polyglot files, SVG with script, oversized PDF/DOCX, prompt injection in the brief. Expected: parsing happens only in a no-network one-shot container, SVG is sanitised, images are re-encoded, and injected text never widens the tool set. _Tests: P3.1, P3.2, P10.3._
+5. **Budget crossed mid-run, or a user over the daily budget.** Expected: the run stops, the workspace is restored, and the user sees why. Today only per-run budgets exist. _Tests: P6.6, P6.5._
+
+---
+
+## 3. Current baseline (commit `a23be45`)
+
+Agents must **extend** this code, not rebuild it. Phase 0 re-verifies the table.
+
+Phase 0 results (P0.1):
+
+- Branch `phase-0` (commit `f43e4d7`) adds `.gitattributes` (`* text=auto eol=lf`). Without it, Windows clones with `core.autocrlf=true` fail `prettier --check` (105 files).
+- On a fresh Windows clone of `phase-0`, the full definition-of-done command passes: `install --frozen-lockfile`, build, lint, typecheck, `prettier --check`, and `pnpm test` with `TEST_DATABASE_URL` (Postgres 18, migrated with `node packages/db/dist/migrate.js`). Result: 112 tests in 8 files, including 5 db-integration tests that ran.
+- Not yet verified: CI on `main` (nothing has been pushed).
+
+Phase 0 results (P0.2, P0.3):
+
+- `phase-0` (commit `0d056fe`) also records the VPS host checks in `docs/architecture.md`. Ports 80/443 are already held by another stack's Docker Caddy, so Page Flow should sit behind it (a recommendation only, not applied). DNS is on Cloudflare, which matches `CADDY_DNS_PROVIDER=cloudflare`. Peak RAM of the existing projects is 2.6 GiB, against the 1.5 GB reserved. All Page Flow limits together come to about 4.6 GiB, more than the 4.2 GiB minimum available memory seen. P0.2(c) is re-measured after P2 (P2.5).
+- `docs/architecture.md` now has an "Open decisions" table that assigns an owner and a due phase to D1–D19. All are still open. The D1 diagrams are not in the repo, so the owner must supply them.
+- No contract change: `git diff a23be45 phase-0` touches only `.gitattributes` and `docs/architecture.md`, so `docs/contracts.md` stays as is.
+- Re-check on a fresh Windows clone of `phase-0` at `0d056fe`: install, build, lint, typecheck, `prettier --check`, migrate and `pnpm test` all exit 0. Result: 112/112 tests in 8 files, including the 5 db-integration tests, which ran (not skipped). The first `install` hit a transient esbuild postinstall failure on Windows and passed on retry.
+
+| Area                 | Exists and is tested                                                                                                                                                                                                                       | Stubbed or missing                                                                                                                                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Monorepo and tooling | pnpm workspace, `tsconfig.base.json`, ESLint, Prettier, Vitest, `ci.yml`, `deploy.yml`, `health.yml`                                                                                                                                       | —                                                                                                                                                                                                                                                                              |
+| `@page-flow/shared`  | Constants, `runEventSchema`, `JOBS`/`JobPayloads`, slug regex, `parsePreviewHost`, preview tokens, `hashToken`, `newOpaqueToken`                                                                                                           | Page Brief schema, page spec schema, catalogue types                                                                                                                                                                                                                           |
+| `@page-flow/db`      | Full schema for every table in the data model, `0000_init.sql`, access helpers, lease, `appendRunEvent`, `audit`, integration tests                                                                                                        | Shared version and materialisation helpers                                                                                                                                                                                                                                     |
+| Web API              | Every route in the API table. `route()` wrapper (Origin, JSON-only, session, role). SSE with `Last-Event-ID`. Upload with type sniffing. Google Workspace domain check. `__Host-` cookies                                                  | `edits` and `draft/commit` return 501 (roadmap Phase 2). Restore skips the lease and the workspace                                                                                                                                                                             |
+| Web UI               | Sign-in, project list and create, workspace page (chat, run stream, iframe preview with device widths)                                                                                                                                     | Brief editor, plan review and approval, version history and restore, share links, preview toggle, sync badge                                                                                                                                                                   |
+| Worker               | Queues and retries, `edit` agent loop (`read_file`, `edit_file`, `create_file`, `finish`), path guard, per-run budgets, `llm_calls` logging, hardened Docker, LRU cap of 2, idle reaper, alerts cron, orphaned-run cleanup, graceful drain | `intake`, `plan` and `generate` runs; structured tools; `get_catalog`/`get_component`/`list_assets`; `run_checks`; repair loop; restore on failure; daily per-user budget; `repo-create` and `github-sync` (they throw); materialisation (`preview-build` and `run` shortcuts) |
+| Gateway              | Preview access flow, share links, cookie, static serving, dev proxy, CSP, `noindex`, tests                                                                                                                                                 | — (verify in P10)                                                                                                                                                                                                                                                              |
+| Infra                | Compose with 4 networks and memory limits, Caddy with DNS wildcard certificates, `lp-runtime` image (no `lp-kit` in it yet), backup script, compose secret check                                                                           | Per-kit-version `lp-runtime` tags, project template, pruning jobs, weekly Docker prune                                                                                                                                                                                         |
+
+---
+
+## 4. Gaps and decisions (resolve before the blocked phase starts)
+
+The docs leave these open. Agents **must not** pick an answer on their own. A human owner records each decision in `docs/architecture.md` or `docs/contracts.md`, and the blocked phase starts only after that. A "suggested default" is a starting point for that discussion, not an approved decision.
+
+| ID  | Gap or ambiguity                                                                                                                                                                                                                                                                           | Blocks               | Suggested default to discuss                                                                                              |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| D1  | The roadmap (4 phases, 3 gates, week numbers), the chat edit flow diagram and the Figma pipeline diagram are embedded images. Their text is not in the repo.                                                                                                                               | Gate criteria in P12 | Export the three diagrams into the doc as text or Mermaid                                                                 |
+| D2  | **How `lp-kit` is distributed and consumed.** Where it lives, how a version is published, how the worker reads the catalogue (name, when to use, prop schema, example props) and the Zod schemas. Zod schemas are code, so the worker needs either the package or an exported JSON Schema. | P2, P4, P5, P6       | Versioned npm package baked into `lp-runtime:<kit-version>`, plus a `catalog.json` with JSON Schema that the worker reads |
+| D3  | **Source of the project template files** (`index.html`, `main.tsx`, `vite.config` with `server.fs.allow`, tsconfig, ESLint config that bans network/eval in `src/sections/custom/`). The docs name a GitHub "template repo". Generate must not depend on GitHub being up.                  | P2, P5, P7           | Ship the template with each `lp-kit` version and copy it into v1                                                          |
+| D4  | `projects.kitVersion` defaults to `'latest'`, but the docs require a **pinned** kit version. `LP_RUNTIME_IMAGE=lp-runtime:latest` conflicts with `lp-runtime:<kit-version>`.                                                                                                               | P2                   | Resolve `latest` to a concrete version when the project is created. Derive the image tag from it                          |
+| D5  | **Worker access to assets.** The contracts give `ASSETS_DIR` to web only. The worker needs it for intake parsing, `list_assets` and materialising `public/assets/<hash>.<ext>`.                                                                                                            | P1, P3               | Mount assets read-only into the worker                                                                                    |
+| D6  | **Page Brief shape.** "Structured Page Brief" has no schema.                                                                                                                                                                                                                               | P3, P4               | Zod schema in `@page-flow/shared`, versioned                                                                              |
+| D7  | **Template engine** for `generate`. Only "a template engine, not a model" is specified.                                                                                                                                                                                                    | P5                   | Plain TypeScript functions that emit TSX, formatted by Prettier (no new dependency)                                       |
+| D8  | **Budget numbers.** The code has per-run defaults (12 steps, 400k tokens, $2, 5 min) and a $25 daily alert. The docs give no numbers. The daily budget per user is unspecified.                                                                                                            | P6                   | Record the current code values as decisions, and add a per-user daily figure                                              |
+| D9  | **Draft idle commit (30 s).** Which process owns the timer? `JOBS` has no draft job.                                                                                                                                                                                                       | P13                  | A pg-boss delayed job added to `JOBS`                                                                                     |
+| D10 | **"Import" button vs "no inbound GitHub sync"** in the MVP exclusions. The docs say both.                                                                                                                                                                                                  | P7                   | MVP shows "out of sync" plus instructions. Import comes later                                                             |
+| D11 | **Member and model management.** There is no API for adding project members, and no way to set `ai_models` / `model_roles` (yet "model changes" are audited and "template admin UI" is excluded).                                                                                          | P9, P12              | Admin-only CLI scripts in `packages/db` that write `audit_log`                                                            |
+| D12 | **Release tags and "publishes".** The docs keep builds with a release tag and audit "publishes", but no flow creates a release.                                                                                                                                                            | P8                   | MVP: pinning a build = creating a share link. Release tags come later                                                     |
+| D13 | **Second provider for the CI smoke test** (OpenAI, Gemini or DeepSeek), and where its key lives in CI.                                                                                                                                                                                     | P9                   | OpenAI, with the key as a GitHub Actions secret                                                                           |
+| D14 | **Eval set pass thresholds** (build pass rate, schema validity, steps, cost, latency).                                                                                                                                                                                                     | P9, P12              | Set them after the first baseline run                                                                                     |
+| D15 | **Where intake parsers run.** "A one-shot container" is specified, but `unpdf`/`mammoth`/`sharp` are not in `lp-runtime`.                                                                                                                                                                  | P3                   | A separate small intake image built in `deploy.yml`                                                                       |
+| D16 | **Rolling chat summary and project "standing notes"** have no table.                                                                                                                                                                                                                       | P6                   | A column on `projects` (standing notes) and on `messages` (summary)                                                       |
+| D17 | Pruning `run_events` and previews (30 days) and the weekly Docker prune have no scheduled owner.                                                                                                                                                                                           | P11                  | `run_events` and previews: a worker cron job. Docker prune: a host cron next to backups                                   |
+| D18 | Project deletion, rename and slug change are not specified.                                                                                                                                                                                                                                | —                    | Out of MVP scope unless the owner adds them                                                                               |
+| D19 | Contrast check threshold ("contrast is checked in code").                                                                                                                                                                                                                                  | P4                   | WCAG AA, 4.5:1 for body text                                                                                              |
+
+---
+
+## 5. Agent lanes and boundaries
+
+Each task belongs to **one lane**. An agent edits only its lane's paths plus the task's listed files. To touch anything else, it lists the file in the PR description under "Cross-lane edits", and the lane owner reviews.
+
+| Lane                           | Owns                                                                                                                                          | Does not touch                                                 |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **L1 Contracts and data**      | `packages/shared/**`, `packages/db/**` (schema, migrations, helpers), `docs/contracts.md`                                                     | App code                                                       |
+| **L2 Worker jobs and sandbox** | `apps/worker/src/jobs/**`, `apps/worker/src/sandbox/**`, `apps/worker/src/workspace/**`, `apps/worker/src/index.ts`, `apps/worker/src/env.ts` | `apps/worker/src/agent/**`                                     |
+| **L3 Agent**                   | `apps/worker/src/agent/**`, `apps/worker/src/ast/**`                                                                                          | Jobs, except the call site in `jobs/run.ts` agreed in the task |
+| **L4 Web API**                 | `apps/web/src/app/api/**`, `apps/web/src/lib/**`                                                                                              | Pages and components                                           |
+| **L5 Web UI**                  | `apps/web/src/app/**` outside `api/`, `apps/web/src/components/**`                                                                            | API routes (it consumes them)                                  |
+| **L6 Gateway**                 | `apps/preview-gateway/**`                                                                                                                     | —                                                              |
+| **L7 Infra and ops**           | `infra/**`, `compose.yaml`, `Dockerfile`, `.github/workflows/**`, `.env.example`, `README.md`                                                 | App code                                                       |
+
+**Rules for conflict hot spots**
+
+- **Contract first.** A change to `@page-flow/shared`, the DB schema or `docs/contracts.md` lands in its own L1 PR before the tasks that use it. Downstream tasks code against the merged contract.
+- **Migrations are serialised.** Only one open PR may add a migration. Generate it with `pnpm db:generate` on freshly rebased `main`. Never edit a merged migration.
+- **Lockfile.** Add a dependency only when the docs name it (section 1 tech stack). Regenerate `pnpm-lock.yaml` after rebasing. Never hand-merge it.
+- **`compose.yaml` and `.env.example`** are L7 only. Other lanes ask in their PR.
+- **One task = one branch = one PR.** Never push to `main`. Rebase before requesting review.
+
+## 6. Definition of done (every task)
+
+- [ ] Tests first for new logic (Vitest, `**/src/**/*.test.ts`). DB behaviour gets an integration test that skips unless `TEST_DATABASE_URL` is set, following `packages/db/src/db.integration.test.ts`.
+- [ ] `pnpm build && pnpm lint && pnpm typecheck && pnpm exec prettier --check . && pnpm test` passes locally. With `TEST_DATABASE_URL` set to a migrated throwaway DB, the integration tests run too.
+- [ ] CI (`.github/workflows/ci.yml`) is green.
+- [ ] Untrusted input is validated with Zod at the boundary: request bodies, job payloads, model tool inputs, webhook bodies.
+- [ ] No secret, token or client document content appears in logs or run events.
+- [ ] Changed names, env vars, jobs or paths are updated in `docs/contracts.md`. A changed decision is recorded in `docs/architecture.md`.
+- [ ] Any new `// shortcut:` comment states its limit and upgrade trigger.
+- [ ] The PR description lists the acceptance criteria and how each was verified (command and output).
+
+## 7. Phase map and parallelism
+
+```
+P0 Baseline ──► P1 Version store & materialisation ──┬──► P2 Kit contract & runtime ──┬──► P4 Plan ──► P5 Generate ──► P6 Edit agent ──┐
+                                                     ├──► P3 Intake ──────────────────┘                                           │
+                                                     ├──► P7 GitHub mirror ───────────────────────────────────────────────────────┤
+                                                     ├──► P8 Previews, sharing, history UI ───────────────────────────────────────┤
+                                                     ├──► P9a Provider neutrality ─────────────── P9b Eval set (after P6) ────────┤
+                                                     ├──► P10 Security hardening gate ────────────────────────────────────────────┤
+                                                     └──► P11 Operations readiness ───────────────────────────────────────────────┴──► P12 MVP gate ──► P13 Visual editor
+```
+
+| Can run in parallel after… | Phases                                           | Lanes                                                                                           |
+| -------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| P1 merged                  | P2, P3, P7, P8, P9a, P10, P11                    | P2: L1+L7. P3: L2+L3+L5. P7: L2+L5. P8: L4+L5+L2. P9a: L3+L7. P10: all, review-only. P11: L2+L7 |
+| P2 and P3 merged           | P4                                               | L3, L5                                                                                          |
+| P5 merged                  | P6 (tasks P6.1–P6.3 in parallel, then P6.4–P6.6) | L3, L2                                                                                          |
+| P6 merged                  | P9b                                              | L3, L7                                                                                          |
+
+Within a phase, tasks marked **∥** can go to different agents at the same time. Unmarked tasks are sequential.
+
+---
+
+## Phase 0 — Baseline verification and pre-build checks
+
+**Objective:** Confirm that the baseline in section 3 is true and green. Run the three checks the docs require "before building". Get owners for the decisions in section 4.
+
+**Depends on:** nothing. **Lanes:** L7 (ops), plus a human owner.
+
+**Tasks**
+
+- [x] **P0.1 ∥ Green baseline.** Fresh clone. Follow `README.md` local dev, then run the full definition-of-done command list with `TEST_DATABASE_URL`. Record the results in the PR. Fix only breakages, no features.
+- [x] **P0.2 ∥ Host checks (human or ops).** (a) Peak RAM of the existing projects, and whether anything already listens on 80/443. If so, record whether Caddy fronts them or this stack sits behind the existing proxy. (b) Whether the DNS host has an API Caddy supports (`CADDY_DNS_PROVIDER`). (c) Real memory use of one open project plus one build against the limits table. Do (c) after P2 gives a real kit project. (c) deferred: re-measure after P2 (box in docs/architecture.md left unticked).
+- [x] **P0.3 Decision owners.** Assign an owner and a due phase to D1–D19. Export the three embedded diagrams as text (D1). D1 diagrams not in repo; owner must supply them.
+
+**Deliverables:** green CI on `main`, a host-checks note in `docs/architecture.md` (first-checks section ticked), decision owners recorded.
+
+**Acceptance criteria**
+
+- Every command in section 6 exits 0 on a fresh clone.
+- The three "Check these three before building" boxes are ticked with their findings written in the doc.
+- D2, D3, D4 and D5 have owners and due dates (they block P1/P2).
+
+**Verification:** `pnpm install --frozen-lockfile && pnpm build && pnpm lint && pnpm typecheck && pnpm exec prettier --check . && TEST_DATABASE_URL=… pnpm test`. Expected: all pass, and the `db integration` suite runs instead of being skipped.
+
+---
+
+## Phase 1 — Version store and workspace materialisation (foundation)
+
+**Objective:** Make a version the single source the workspace, builds and restores come from. This removes the three `shortcut:` comments that depend on materialisation and closes review-focus items 1–3.
+
+**Depends on:** P0, plus D5 (worker asset access). **Lanes:** L1 → L2 + L4.
+
+**Tasks**
+
+- [ ] **P1.1 Shared version helpers (L1).** Move version creation from `apps/worker/src/jobs/run.ts` into `packages/db/src/versions.ts` so web restore, generate and AI runs share one implementation.
+  - Produces: `createVersion(db, { projectId, files: Map<string, string>, removed?: string[], source: VersionSource, summary: string, authorId: string | null }): Promise<{ id: string; number: number }>`. In one transaction: lock the project row, insert `file_contents` (on conflict do nothing), build the manifest from the parent's manifest plus changes minus `removed`, insert the version, and set `project_state.base_version_id` with `dirty = false`.
+  - Produces: `readVersionFiles(db, { projectId, versionId }): Promise<{ number: number; files: Map<string, string>; assets: string[] }>`. Source files come from `file_contents`. Paths under `public/assets/` go into `assets`.
+  - Produces: a new job `JOBS.workspaceReset = 'workspace-reset'` with payload `{ projectId: string }`, added to `JobPayloads` and `docs/contracts.md`. The materialiser lives in the worker, so web asks the worker to reset the workspace through this job.
+  - Tests (integration): version 1 has no parent; the manifest carries forward unchanged files; `removed` drops paths; a second insert with the same parent fails on `versions_project_id_parent_id_uq`; a project mismatch throws.
+- [ ] **P1.2 Workspace materialiser (L2).** `apps/worker/src/workspace/materialize.ts`.
+  - Produces: `materializeVersion(ctx, { projectId, slug, versionId, targetDir }): Promise<void>`. Writes into a temporary sibling directory, then renames it into place. Copies `public/assets/<hash>.<ext>` from the assets dir. Writes regular files only. Paths go through `normaliseRelPath`.
+  - Produces: `resetWorkspace(ctx, { projectId, slug }): Promise<void>`. Materialises `project_state.base_version_id` into `${WORKSPACES_DIR}/<slug>/`, or empties it if there is no version.
+  - Register the `workspace-reset` handler. It takes the lease (writer `reset:<jobId>`), calls `resetWorkspace` and releases the lease.
+  - Call `resetWorkspace` for every project whose run `failOrphanedRuns` marks failed at worker startup.
+  - Tests: round-trip (createVersion → materialise → files byte-equal); a manifest path with `..` is rejected; an existing extra file in the workspace is gone after reset; an orphaned run triggers a reset.
+- [ ] **P1.3 ∥ Restore goes through the lease (L4).** Rewrite `apps/web/src/app/api/projects/[id]/versions/[n]/restore/route.ts`: take the lease with writer `restore:<userId>`, call `createVersion` with `source: 'restore'` and the target's files, release the lease, then enqueue `workspace-reset`, `preview-build` and `github-sync`. Return 409 `project_busy` when the lease is held.
+  - Tests (integration): restore while an AI run holds the lease → 409, with no version row added; restore succeeds → `project_state.base_version_id` points at the new version.
+- [ ] **P1.4 ∥ Preview build from the version, not the workspace (L2).** Change `handlePreviewBuild` to materialise the version into a per-build directory and build there. The build container bind-mounts that directory, not the live workspace. Remove the `shortcut:` comment.
+  - Tests: build two versions in reverse order → each `/srv/previews/<slug>/<n>/` holds its own content, and `current` points at the higher number.
+- [ ] **P1.5 Run failure restores the workspace (L2).** In `handleRun`'s catch path, call `resetWorkspace` before releasing the lease. Remove the `shortcut:` comment.
+
+**Deliverables:** `packages/db/src/versions.ts`, `apps/worker/src/workspace/materialize.ts`, the updated restore route, `preview-build.ts` and `run.ts`, contracts updated (new helpers, the build directory convention).
+
+**Acceptance criteria**
+
+- No `shortcut:` comment remains in `run.ts` or `preview-build.ts` about materialisation.
+- Review-focus items 1–3 each have a passing test.
+- Restore, AI run and generate all create versions through `createVersion` only (`grep -rn "insert(versions)" apps` returns nothing).
+
+**Verification:** `pnpm test` with `TEST_DATABASE_URL`. The build-order test needs Docker. Run it locally against `docker compose` with `lp-runtime` built, and paste the output into the PR.
+
+---
+
+## Phase 2 — Kit contract, project template and per-kit runtime image
+
+**Objective:** Make a project's pinned `lp-kit` version real: its catalogue is readable by the worker, its dependencies are baked into `lp-runtime:<kit-version>`, and new projects start from the matching template.
+
+**Depends on:** P1, plus decisions D2, D3 and D4. **Lanes:** L1 (contract) → L7 (images) ∥ L2 (loader). Building the kit components themselves (Figma → `lp-kit`, visual tests, the token plugin) happens in the kit's own workstream and is **not** in this repo's plan. This phase only consumes a published kit version.
+
+**Tasks**
+
+- [ ] **P2.1 Catalogue contract (L1).** Add to `@page-flow/shared` the catalogue types that D2 decided: `Catalog = { kitVersion: string; components: CatalogComponent[] }`, `CatalogComponent = { name: string; whenToUse: string; propsSchema: <format from D2>; exampleProps: unknown }`. Add a theme-tokens type. Document them in `docs/contracts.md`.
+  - Tests: parse a fixture catalogue; reject a component with no `propsSchema`.
+- [ ] **P2.2 ∥ Pinned kit version on project create (L4).** Per D4: `POST /api/projects` stores a concrete kit version and never `latest`. Test: create with no version → the stored value matches the configured current version.
+- [ ] **P2.3 ∥ Runtime image per kit version (L7).** `infra/lp-runtime` installs the kit version and is tagged `lp-runtime:<kit-version>`. `deploy.yml` builds the configured kit versions. Update `LP_RUNTIME_IMAGE` semantics in contracts and env per D4. Add the project template's ESLint config, which bans network and eval APIs (`fetch`, `XMLHttpRequest`, `WebSocket`, `eval`, `new Function`, dynamic `import()` of URLs) in `src/sections/custom/`.
+- [ ] **P2.4 Catalogue loader (L2).** `apps/worker/src/kit/catalog.ts`. Produces `loadCatalog(kitVersion: string): Promise<Catalog>` (cached per version) and `validateProps(catalog, componentName, props): { ok: true } | { ok: false; errors: string[] }`. `startDevContainer` and `runOneShot` pick the image from the project's `kitVersion`.
+  - Tests: an unknown component → error; invalid props → errors listing each path; an unknown kit version → a clear error before any container starts.
+- [ ] **P2.5 Memory check (ops).** Finish P0.2(c) with a real template project: one dev container plus one build. Record the numbers in the services table.
+
+**Acceptance criteria**
+
+- A new project records a concrete kit version, and its dev container runs `lp-runtime:<that version>`.
+- `validateProps` rejects an over-length headline from a fixture schema that has a `max` limit.
+- The template's ESLint run fails on a fixture `src/sections/custom/X.tsx` that calls `fetch`.
+
+**Verification:** `pnpm test`; `docker build infra/lp-runtime` for the pinned version; run `eslint` in a one-shot container against the fixture (expected: a non-zero exit naming the banned API).
+
+---
+
+## Phase 3 — Intake: files and text to a Page Brief
+
+**Objective:** Implement the `intake` run kind. Uploaded files are parsed in a one-shot container with no network and no secrets, and become a structured Page Brief revision.
+
+**Depends on:** P1, plus decisions D6 and D15 (and D5). **Lanes:** L1 → L2 ∥ L3 ∥ L5.
+
+**Tasks**
+
+- [ ] **P3.1 ∥ Upload hardening (L4).** Extend `apps/web/src/app/api/projects/[id]/assets/route.ts` and `lib/sniff.ts`. Keep size limits and sniffing. Images are re-encoded with `sharp` and SVGs are sanitised. **Both must run in the one-shot container (L2), not in web.** Web stores the raw upload and enqueues the processing step. Assets are served only through authenticated routes. Tests: a PNG with an appended HTML payload is not stored as `text/html`; an SVG with `<script>` or an `on*` handler comes out without it.
+- [ ] **P3.2 ∥ Parse in a one-shot container (L2).** Produces `parseUploads(ctx, { projectId, assetIds }): Promise<ParsedDoc[]>`, which uses `runOneShot` with network `none`, the intake image (D15), and the assets mounted read-only. It runs `unpdf` for PDF, `mammoth` for DOCX, and `sharp` for images. Output is capped in size. Tests: a fixture PDF and DOCX give the expected text; a container exit or timeout gives a failed run with the message on the stream.
+- [ ] **P3.3 Page Brief schema (L1).** `pageBriefSchema` in `@page-flow/shared` per D6. `PUT /api/projects/:id/brief` validates against it, replacing the current `z.record`.
+- [ ] **P3.4 Intake run (L3).** `kind: 'intake'` in `handleRun`. Role `fast`, or `vision` for images. One structured-output call that must satisfy `pageBriefSchema`, retried with the validation errors on failure. Writes a new `briefs` revision and emits run events. Client text is passed as data, never as instructions. Tests with a mocked model: an invalid object, then a valid one → one brief revision; an injected "ignore your rules" line in the text does not change the tool set (there are none) or the output schema.
+- [ ] **P3.5 ∥ Brief UI (L5).** On the project page: paste text or upload files, start intake, watch the run stream, view and edit the brief (saves through `PUT`).
+
+**Acceptance criteria**
+
+- Uploading a PDF plus pasted text and starting intake produces brief revision N+1 that passes `pageBriefSchema`.
+- `docker inspect` of the parse container during a run shows `NetworkMode: none`, `ReadonlyRootfs: true` and no env secrets.
+- Review-focus item 4 has passing tests.
+
+**Verification:** `pnpm test`; a manual run through the UI on local compose; `docker events --filter label=page-flow.kind=oneshot` shows the container created and removed.
+
+---
+
+## Phase 4 — Plan: catalogue to approved page spec
+
+**Objective:** Implement the `plan` run. The planner picks sections from the pinned catalogue, then fills each section's props in a separate small call. Zod validates the result, brand colours map to tokens with a contrast check, and the user approves it.
+
+**Depends on:** P2 and P3, plus D19. **Lanes:** L1 → L3 ∥ L5.
+
+**Tasks**
+
+- [ ] **P4.1 Page spec contract (L1).** `pageSpecSchema` in shared: an ordered list of `{ component: string; props: unknown }`, plus theme tokens. It is stored in `page_specs` with status `proposed`.
+- [ ] **P4.2 Plan run (L3).** Role `planner`. Call 1: choose an ordered section list from `Catalog.components` (names must exist). Calls 2..n: one small call per section with that component's schema and example props. Each result goes through `validateProps`, with one retry carrying the errors. Brand colours map onto theme tokens only, and contrast is checked in code (D19). Emits run events and inserts a `page_specs` row.
+  - Tests with a mocked model: an unknown component name is rejected; each section is validated; a failing contrast pair is adjusted or reported as specified by D19; the number of model calls is 1 + sections (+ retries).
+- [ ] **P4.3 ∥ Plan review UI (L5).** Show the proposed sections and props, start a re-plan, and approve through the existing `POST /api/projects/:id/plan/:specId/approve`.
+
+**Acceptance criteria**
+
+- A golden brief produces a `proposed` spec whose every section passes `validateProps`.
+- Approving creates exactly one `generate` run. Approving twice returns 404 on the second call (the existing behaviour stays).
+
+**Verification:** `pnpm test`; a manual run in the UI against a real model on local compose.
+
+---
+
+## Phase 5 — Generate: template engine to version 1
+
+**Objective:** Implement `generate` with no model. A template engine writes the page file from the approved spec. The template files plus the generated page become version 1 (`source: 'generate'`), then the preview build and GitHub sync are queued.
+
+**Depends on:** P4, plus D3 and D7. **Lanes:** L3 (engine) → L2 (job wiring).
+
+**Tasks**
+
+- [ ] **P5.1 Template engine (L3).** `apps/worker/src/generate/render.ts`. Produces `renderPage(spec: PageSpec, catalog: Catalog): Map<string, string>`. It emits the page TSX that imports kit components with literal props, writes theme tokens into the theme file, and formats everything with Prettier. Tests: snapshot of a fixture spec; the output has no expressions in props (so P13 can edit it); special characters in copy are escaped correctly (`{`, `<`, quotes).
+- [ ] **P5.2 Generate job (L2).** In `handleRun`, `kind: 'generate'` takes the lease, combines the template files (D3) with `renderPage`, calls `createVersion({ source: 'generate' })`, runs `resetWorkspace`, emits `version_created`, and enqueues `preview-build` and `github-sync`. Tests (integration): an approved spec → version 1 with template plus page files, and both jobs enqueued.
+
+**Acceptance criteria**
+
+- From an approved spec: version 1 exists, the dev preview shows the page, and the built preview at `<slug>.preview.<domain>` matches.
+- `tsc` and ESLint pass on the generated project inside the build slot.
+
+**Verification:** `pnpm test`, plus the end-to-end run on local compose: approve, then open the dev and preview URLs.
+
+---
+
+## Phase 6 — Edit agent completion
+
+**Objective:** Finish the `edit` run as the docs specify: the full toolset, structured AST edits shared with the future visual editor, checks in the build slot, a repair loop, restore on failure, ordered context and a daily budget per user.
+
+**Depends on:** P5, plus D8 and D16. **Lanes:** L3 (main), L2 (checks), L1 (budget query).
+
+**Tasks**
+
+- [ ] **P6.1 ∥ AST edit module (L3).** `apps/worker/src/ast/` uses `@babel/parser` + `recast` + Prettier. Produces `addSection`, `updateProps`, `removeSection`, `moveSection` and `setThemeTokens`, each `(source: string, args) => string`. They never output invalid JSX. A target that does not match throws a typed error. Tests: each operation round-trips with formatting outside the edited node unchanged; props built from an expression are reported as not editable.
+- [ ] **P6.2 ∥ Read tools (L3).** `get_catalog`, `get_component` (from `loadCatalog`) and `list_assets` (this project's `assets` rows only). Tests: `list_assets` never returns another project's assets.
+- [ ] **P6.3 ∥ `run_checks` (L2 + L3).** Produces `runChecks(ctx, { projectId, slug, dir }): Promise<{ ok: boolean; errors: string[] }>`, which runs `tsc --noEmit` and ESLint in the build slot. Exposed as the `run_checks` tool, emitting `check_result`. Tests: a type error fixture gives `ok: false` with the file and line.
+- [ ] **P6.4 Structured tools and validation path (L3).** Wire the P6.1 operations as `add_section`, `update_props`, `remove_section`, `move_section` and `set_theme_tokens`. Prop-only edits are validated with `validateProps` and skip `tsc`/ESLint. Any `edit_file` or `create_file` in the run forces `run_checks` before `finish`. Update `SYSTEM_RULES` to prefer structured tools.
+- [ ] **P6.5 Repair loop and failure handling (L3 + L2).** When checks fail, feed the errors back, up to 3 repair attempts. Then restore the workspace (`resetWorkspace`), fail the run with the check errors on the stream, and create no version. Tests: a mocked model that keeps breaking types → exactly 3 repairs, then failure, and the workspace equals the base version.
+- [ ] **P6.6 Daily budget per user and context order (L3 + L1).** Before a run starts, sum today's `llm_calls.cost_usd` for `runs.created_by` and refuse over the D8 limit, with a clear message. Context order follows the docs: system rules → catalogue → project summary (brief, tokens, file tree, standing notes) → files in play and the selected element → last 6 turns plus a rolling summary (D16) → latest check errors. Tests: the over-limit user is refused before any model call; the prompt prefix up to the project summary is byte-identical across two runs of one project (cache reuse).
+- [ ] **P6.7 Retry on another model (L3 + L4).** A failed run can be retried with another `coder` model. The retry restarts from the base version and never switches provider mid-run. Test: the retry run's starting workspace equals the base version.
+
+**Acceptance criteria**
+
+- "Change the hero headline to X" completes through `update_props` with no `run_checks`, and creates one version.
+- "Add a custom FAQ section" uses `create_file` under `src/sections/custom/`, passes `run_checks`, and creates one version.
+- Review-focus items 2 and 5 have passing tests.
+- Guardrails hold: 12 steps max, 3 repairs max, per-run and per-user budgets, no shell or network tool (assert the tool names exactly).
+
+**Verification:** `pnpm test` (mocked-model tests). Run the scripted edits from the eval set (P9b) once it exists.
+
+---
+
+## Phase 7 — GitHub mirror
+
+**Objective:** One private repo per project, created from the template repo through one GitHub App. Pending versions are pushed in order as one commit each with a `Builder-Version` trailer. External pushes to `main` mark the project out of sync.
+
+**Depends on:** P1, plus D3 and D10. **Lanes:** L2 ∥ L5.
+
+**Tasks**
+
+- [ ] **P7.1 `repo-create` (L2).** Authenticate as the GitHub App (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG`), create a private repo from the template, and insert `github_repos`. It is idempotent: an existing repo row → no-op. Keep the current skip when the App is not configured. Tests use a mocked GitHub client: a retry after a partial failure does not create a duplicate.
+- [ ] **P7.2 `github-sync` (L2).** One job per project (`singletonKey: projectId`, already used). It pushes every version without `commit_sha`, in `number` order, through the Git Data API: blobs → tree → commit with a `Builder-Version: <n>` trailer → update ref. It stores `commit_sha` per version and stops at the first failure so the next retry continues in order. Tests: three pending versions → three commits in order; a failure on version 2 → version 1 stored, 2 and 3 pending; a rerun completes.
+- [ ] **P7.3 ∥ Sync badge UI (L5).** Synced / pending / out of sync (from `github_repos.out_of_sync`, which the webhook already sets). Per D10 the MVP shows instructions, not an Import action.
+
+**Acceptance criteria**
+
+- With GitHub unreachable, edits and previews keep working, and the sync completes after recovery (review: "a GitHub outage only delays the sync badge").
+- Each commit message ends with `Builder-Version: <n>`, and the webhook does not mark those commits external.
+
+**Verification:** `pnpm test`; one manual run against a test GitHub org.
+
+---
+
+## Phase 8 — Previews, sharing and history UI
+
+**Objective:** Expose what the API already supports, and keep preview storage bounded.
+
+**Depends on:** P1 (P1.4 especially). **Lanes:** L5 (main), L2 (pruning), L6 (verification).
+
+**Tasks**
+
+- [ ] **P8.1 ∥ History UI (L5).** Version list (`GET /api/projects/:id/versions`), the versioned preview link `<slug>--v<n>.preview.<domain>`, and restore (409 `project_busy` is shown as a message).
+- [ ] **P8.2 ∥ Sharing UI (L5).** Create and revoke share links (`POST`/`DELETE .../share-links`, expiry chosen at creation), and toggle public/private (`PATCH .../preview`). The token is shown once.
+- [ ] **P8.3 ∥ Preview pruning (L2).** A daily cron job (add it to `JOBS` through L1 first). It deletes preview builds older than 30 days unless a share link or release (D12) points at them, and never the `current` target. It marks `deployments` rows accordingly. Tests: a 31-day-old build with an active share link is kept; one without is deleted; `current` is never deleted.
+- [ ] **P8.4 ∥ No-free-slot behaviour (L4 + L5).** When both dev slots are busy, the builder shows the last built preview and chat edits still queue (docs: "No free slot"). Test: with `MAX_DEV_CONTAINERS` dev containers running, a third session request returns the built preview URL.
+
+**Acceptance criteria**
+
+- A client opens a share link in a private window, sees the preview, the token is stripped from the URL after the first load, and the response has `X-Robots-Tag: noindex`. After the link is revoked, the same cookie is refused.
+- Every share-link create, revoke and preview visibility change writes an `audit_log` row.
+
+**Verification:** `pnpm test`; manual check with `curl -I` against local compose (expect 302 → cookie → 200 with `noindex`).
+
+---
+
+## Phase 9 — Model registry, provider neutrality and eval set
+
+**Objective:** Keep the AI gateway provider-neutral from the start, and gate models per role on an eval set.
+
+**Depends on:** P9a: P1 and D11/D13. P9b: P6 and D14. **Lanes:** L3, L7, L1.
+
+**Tasks**
+
+- [ ] **P9a.1 Provider-neutral `resolveModel` (L3).** Extend `apps/worker/src/agent/models.ts` to build models for the providers in `ai_models` through the Vercel AI SDK. Keys come from the worker env only, and each key is added to contracts. DeepSeek is refused for the `vision` role (no image input). OpenAI uses the Responses API. On errors, retry the same provider.
+- [ ] **P9a.2 ∥ Second-provider smoke test in CI (L7).** A small CI job that runs one scripted tool-call round trip on the D13 provider. It skips cleanly when the secret is missing (fork PRs).
+- [ ] **P9a.3 ∥ Registry management (L1).** Per D11: an admin-only way to add models, enable them and map roles, where every change writes `audit_log` (`model.change`). The shutdown date is stored in `ai_models` (it is already in the schema). Any alert on it needs a decision first; do not add one.
+- [ ] **P9b.1 Eval set (L3 + L7).** Golden briefs plus scripted edits. Metrics: build pass rate, schema validity, steps, cost and latency, reported as a table artifact in GitHub Actions. It runs on manual dispatch, not on every PR (cost). A model is enabled for a role only after it passes the D14 thresholds.
+
+**Acceptance criteria**
+
+- Switching the `coder` role to the second provider through the registry works with no code change. The change is audited.
+- The eval workflow produces a metrics table for the current `coder` model.
+
+**Verification:** `pnpm test`; the CI smoke job is green; a manual `workflow_dispatch` of the eval run.
+
+---
+
+## Phase 10 — Security hardening gate
+
+**Objective:** Prove the controls in the Security section before any **real client document** is uploaded (docs: "Hardening … done before any real client document is uploaded"). This phase is mostly verification and tests against existing code. Fix what fails.
+
+**Depends on:** P1 for setup. It must finish before P12. **Lanes:** a reviewer agent independent of the authors, plus fixes in the owning lane.
+
+**Tasks (each is a test or check that fails if the control is missing)**
+
+- [ ] **P10.1 Session and origin.** The cookie is `__Host-` prefixed, `Secure`, `HttpOnly`, `Path=/`, with no `Domain`. A write with a foreign `Origin` → 403. A non-JSON write → 415. No GET handler writes to the DB (static check over route files).
+- [ ] **P10.2 Preview isolation.** The preview is on a separate origin. The builder iframe has `sandbox` and communicates only by `postMessage` with origin checks. The gateway CSP is present on dev and preview responses. The builder sends `frame-ancestors 'none'`.
+- [ ] **P10.3 Agent guardrails.** The exact tool list (no shell or network tools); path traversal, symlink and deny-list tests (already in `tools.test.ts`, extend them for the structured tools); the ESLint network/eval ban in custom sections; an injection fixture in a brief cannot cause writes outside the allow-list.
+- [ ] **P10.4 Containers.** Integration check through `docker inspect`: non-root, read-only root, `CapDrop ALL`, `no-new-privileges`, memory and PID limits, network `none` or the internal `projects` network, no env secrets. A dev container cannot reach Postgres or the internet.
+- [ ] **P10.5 Secrets and access.** `infra/check-compose-secrets.mjs` covers every secret in contracts (provider keys and the GitHub key only in the worker). Every `/api` route under `projects/[id]` declares `minRole` (extend `api-coverage.test.ts`). Every job that takes a `projectId` loads the project before acting.
+- [ ] **P10.6 Audit coverage.** Sign-ins, share links, publishes and model changes write `audit_log`.
+- [ ] **P10.7 Review.** A `/security-review` pass (or an equivalent independent reviewer) over the full diff since `a23be45`. Findings are fixed or accepted in writing.
+
+**Acceptance criteria:** every P10 check is automated where possible and green, and the reviewer signs off in the PR.
+
+**Verification:** `pnpm test`; `docker compose --env-file .env.example config --format json | node infra/check-compose-secrets.mjs`; the container inspect script output in the PR.
+
+---
+
+## Phase 11 — Operations readiness
+
+**Objective:** Make the box safe to run unattended, as described in the Operations section.
+
+**Depends on:** P1. Runs in parallel with P2–P9. **Lanes:** L7, L2.
+
+**Tasks**
+
+- [ ] **P11.1 ∥ `run_events` pruning (L2).** Delete rows older than 30 days, using the D17 cron. Test (integration): old rows are removed and recent ones kept.
+- [ ] **P11.2 ∥ Host housekeeping (L7).** Docker log rotation in compose, a weekly prune of old images and build cache (D17), unattended upgrades, 2 GB swap, and only ports 22/80/443 open. Record each in the README runbook.
+- [ ] **P11.3 ∥ Alerts check (L2).** The existing `alerts.ts` covers queue depth, failed jobs, free RAM, disk and daily AI spend. Add the thresholds from D8 to contracts. Test the de-duplication window (the re-notify interval).
+- [ ] **P11.4 Backups and restore drill (L7 + human).** Hourly `pg_dump` plus restic of assets to Google Drive. One full restore drill on a scratch VPS following the docs' recovery steps, written up in the README. It must happen before the first client project.
+- [ ] **P11.5 ∥ Deploy drain.** Verify that the worker drains for up to 2 minutes on `docker compose up -d`, and that `migrate` runs first. Test by deploying while an edit run is active: the run finishes or fails cleanly, and its workspace is reset (P1.2).
+- [ ] **P11.6 ∥ Week-1 memory measurement.** Record the real usage of every service against the limits table, and update `compose.yaml` limits if they are wrong.
+
+**Acceptance criteria:** the restore drill succeeded and is documented; alerts reach Google Chat from a forced low-disk condition; the outside health ping (`health.yml`) is green.
+
+---
+
+## Phase 12 — MVP acceptance gate
+
+**Objective:** Prove the end-to-end path and every phase gate before the first client project.
+
+**Depends on:** P5, P6, P7, P8, P9a, P10, P11, and D1 (the roadmap gate criteria, which override this list if they differ).
+
+**Tasks**
+
+- [ ] **P12.1 Golden path, scripted where possible.** Sign in with a Workspace account (an outside domain is refused) → create a project → upload a brief → intake → plan → approve → generate (v1) → dev preview → chat edit (v2) → restore v1 (v3) → GitHub has 3 commits with trailers → share link opened by a "client" → link revoked.
+- [ ] **P12.2 Concurrency.** Three users open previews: two get live dev servers, and the third gets the built preview and can still queue an edit.
+- [ ] **P12.3 Failure drills.** Kill the worker mid-run: the run is marked failed and the workspace equals the last version. Take GitHub down: editing continues and the sync catches up. Exhaust the budget: a clear message is shown.
+- [ ] **P12.4 Docs.** `README.md`, `docs/contracts.md` and `docs/architecture.md` match the code. Every D-item is resolved or explicitly deferred.
+
+**Acceptance criteria:** every P12 item passes on the production VPS with production config, and the results are recorded in the PR or release notes.
+
+---
+
+## Phase 13 — Visual editor (roadmap Phase 2, after the MVP gate)
+
+**Objective:** Click-to-edit for text, images and links, through the same AST code and the same version path as chat edits.
+
+**Depends on:** P12 and D9. **Lanes:** L1 → L3 ∥ L4 ∥ L5, plus template work in L7.
+
+**Tasks**
+
+- [ ] **P13.1 Edit operation contract (L1).** Zod schemas for `setText`, `setProp` and `setAttr`, each carrying `{ file, line, column, propPath?, expected }` so the server can detect a changed node. A draft table or columns per the decision.
+- [ ] **P13.2 ∥ Source stamping (L7, template).** A dev-only Vite plugin stamps each JSX element with file, line and column. Kit components mark editable parts with a prop path (`cta.label`, `items.2.title`). It is absent from production builds (test: the built `dist` has no stamp attributes).
+- [ ] **P13.3 ∥ Server apply (L3).** Produces `applyEditOperation(source, op): { ok: true; source: string } | { ok: false; reason: 'changed' | 'not_editable' }`, using recast and Prettier. A node built from an expression → `not_editable`.
+- [ ] **P13.4 Draft and commit (L4 + L2).** Implement `POST /api/projects/:id/edits` (it takes the lease, applies to the workspace and records the draft) and `POST /api/projects/:id/draft/commit`. The draft becomes one version (`source: 'manual'`) after 30 s idle (D9), on Save, or right before an AI run. During an AI run, edits return 409 and the editor is read-only.
+- [ ] **P13.5 ∥ Editor bridge UI (L5).** The iframe uses `postMessage` with strict origin checks both ways. It handles element selection, inline text, image pick (from `list_assets`) and link editing. "Not editable" offers Ask AI with the selected element attached to the message.
+
+**Acceptance criteria**
+
+- Editing a headline by click creates exactly one version after 30 s idle, and the GitHub commit follows.
+- An edit against a node that changed underneath returns `changed` and modifies nothing.
+- A click edit during an AI run is refused, and the UI is read-only.
+
+---
+
+## 8. Explicitly out of scope
+
+These are listed in the docs as "not in the MVP". Do not build them, and reject PRs that add them: click-to-edit before P13; free-form Figma-to-code sections; inbound GitHub sync; more than one AI provider in the UI; a headless browser on the VPS; a template admin UI; deploys to client domains. Variants, reorder and theme in the visual editor come after P13's first scope.
+
+## 9. Plan maintenance
+
+- When a D-item is decided, update the docs first, then remove the "Depends on D-x" note here in the same PR.
+- When a phase merges, tick its boxes and update section 3.
+- If a task reveals a missing requirement, add it as a new D-item. Do not implement a guess.
