@@ -3,8 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { briefs, createDb, user } from '@page-flow/db';
 import { PAGE_BRIEF_SCHEMA_VERSION } from '@page-flow/shared';
-import { route } from './api';
-import { putBriefBody, writeBrief } from './briefs';
+import { putBrief, putBriefBody } from './briefs';
 import { createProject } from './projects';
 
 const userId = randomUUID();
@@ -61,18 +60,8 @@ describe.skipIf(!url)('PUT /api/projects/:id/brief', () => {
   const { db, pool } = createDb(url ?? '');
   holder.db = db;
   let projectId = '';
-  // Mirrors the route file, which vitest cannot import because of the `@/` alias.
-  const PUT = route({ minRole: 'member', body: putBriefBody }, async ({ params, user, body }) =>
-    Response.json({
-      brief: await writeBrief(db, {
-        projectId: params.id!,
-        userId: user.id,
-        content: body.content,
-      }),
-    }),
-  );
   const put = (content: unknown) =>
-    PUT(
+    putBrief(
       new Request(`http://localhost:3000/api/projects/${projectId}/brief`, {
         method: 'PUT',
         headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },

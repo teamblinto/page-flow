@@ -2,6 +2,8 @@ import { briefs, type Db } from '@page-flow/db';
 import { pageBriefSchema, type PageBrief } from '@page-flow/shared';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { route } from './api';
+import { getDb } from './db';
 
 export const putBriefBody = z.object({ content: pageBriefSchema });
 
@@ -21,3 +23,16 @@ export async function writeBrief(
     .returning({ id: briefs.id, revision: briefs.revision });
   return brief!;
 }
+
+// Lives here, not in route.ts, so tests can import it without the `@/` alias.
+export const putBrief = route(
+  { minRole: 'member', body: putBriefBody },
+  async ({ params, user, body }) =>
+    Response.json({
+      brief: await writeBrief(getDb(), {
+        projectId: params.id!,
+        userId: user.id,
+        content: body.content,
+      }),
+    }),
+);

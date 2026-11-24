@@ -1,7 +1,7 @@
 import { briefs } from '@page-flow/db';
 import { desc, eq } from 'drizzle-orm';
 import { route } from '@/lib/api';
-import { putBriefBody, writeBrief } from '@/lib/briefs';
+import { putBrief } from '@/lib/briefs';
 import { getDb } from '@/lib/db';
 
 export const GET = route({ minRole: 'viewer' }, async ({ params }) => {
@@ -19,14 +19,4 @@ export const GET = route({ minRole: 'viewer' }, async ({ params }) => {
   return Response.json({ brief: brief ?? null });
 });
 
-export const PUT = route(
-  { minRole: 'member', body: putBriefBody },
-  async ({ params, user, body }) =>
-    Response.json({
-      brief: await writeBrief(getDb(), {
-        projectId: params.id!,
-        userId: user.id,
-        content: body.content,
-      }),
-    }),
-);
+export const PUT = putBrief;
