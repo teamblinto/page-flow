@@ -14,6 +14,8 @@ const LABEL = {
 function dockerOptions(host: string): Docker.DockerOptions {
   const u = new URL(host);
   if (u.protocol === 'unix:') return { socketPath: u.pathname };
+  // Docker Desktop on Windows, for local runs of the Docker-gated tests. URL drops the `.` in //./pipe/.
+  if (u.protocol === 'npipe:') return { socketPath: `//./pipe/${path.posix.basename(u.pathname)}` };
   return {
     host: u.hostname,
     port: u.port || 2375,
@@ -27,15 +29,21 @@ function assertSlug(slug: string) {
   if (!SLUG_REGEX.test(slug)) throw new Error(`invalid slug: ${slug}`);
 }
 
-const hostWorkspace = (slug: string) => path.posix.join(env.WORKSPACES_HOST_DIR, slug);
+/** `dir` is relative to WORKSPACES_DIR: a project's workspace (`<slug>`) or a build directory. */
+function assertWorkspaceDir(dir: string) {
+  if (path.posix.isAbsolute(dir) || path.posix.normalize(dir) !== dir || dir.startsWith('..')) {
+    throw new Error(`invalid workspace dir: ${dir}`);
+  }
+}
 
 function hardenedHostConfig(
-  slug: string,
+  dir: string,
   networkMode: string,
   memoryBytes: number,
 ): Docker.HostConfig {
+  assertWorkspaceDir(dir);
   return {
-    Binds: [`${hostWorkspace(slug)}:/workspace:rw`],
+    Binds: [`${path.posix.join(env.WORKSPACES_HOST_DIR, dir)}:/workspace:rw`],
     ReadonlyRootfs: true,
     Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m' },
     CapDrop: ['ALL'],
@@ -65,6 +73,8 @@ function inBuildSlot<T>(fn: () => Promise<T>): Promise<T> {
 export function runOneShot(opts: {
   projectId: string;
   slug: string;
+  /** Mounted at /workspace; relative to WORKSPACES_DIR. */
+  dir: string;
   cmd: string[];
   memoryBytes: number;
   timeoutMs: number;
@@ -75,7 +85,7 @@ export function runOneShot(opts: {
       ...baseContainer({ id: opts.projectId, slug: opts.slug }, 'oneshot'),
       Cmd: opts.cmd,
       Tty: true, // merges stdout/stderr into one un-multiplexed log
-      HostConfig: hardenedHostConfig(opts.slug, 'none', opts.memoryBytes),
+      HostConfig: hardenedHostConfig(opts.dir, 'none', opts.memoryBytes),
     });
     try {
       await container.start();

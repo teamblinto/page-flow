@@ -3,9 +3,10 @@ import { copyFile, lstat, mkdir, readdir, readlink, rename, rm, symlink } from '
 import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { deployments, projects, versions } from '@page-flow/db';
-import type { JobPayloads } from '@page-flow/shared';
+import { SLUG_REGEX, type JobPayloads } from '@page-flow/shared';
 import { env } from '../env.js';
 import { runOneShot } from '../sandbox/docker.js';
+import { materializeVersion } from '../workspace/materialize.js';
 import type { Ctx } from './run.js';
 
 const BUILD_MEMORY = 1200 * 1024 ** 2;
@@ -40,34 +41,42 @@ export async function handlePreviewBuild(
     .where(and(eq(versions.id, versionId), eq(versions.projectId, projectId)));
   if (!row) throw new Error(`version ${versionId} not found in project ${projectId}`);
   const { slug, number } = row;
-
-  // shortcut: builds the workspace as it is now, not version files materialised from file_contents;
-  // a later edit landing first would be built under this number. Upgrade when materialisation exists.
-  const { exitCode, output } = await runOneShot({
-    projectId,
-    slug,
-    cmd: ['pnpm', 'build'],
-    memoryBytes: BUILD_MEMORY,
-    timeoutMs: BUILD_TIMEOUT_MS,
-  });
+  if (!SLUG_REGEX.test(slug)) throw new Error(`invalid slug: ${slug}`);
   const rel = `${slug}/${number}`;
-  if (exitCode !== 0) {
-    const error = `build exited with ${exitCode}:\n${output.slice(-4000)}`;
-    await ctx.db
-      .insert(deployments)
-      .values({ projectId, versionId, path: rel, status: 'failed', error });
-    throw new Error(error);
-  }
 
+  // Built from the version itself, never the live workspace, so a later edit cannot leak into this number.
+  const buildRel = path.posix.join('.builds', slug, String(number));
+  const buildDir = path.join(env.WORKSPACES_DIR, buildRel);
   const projectDir = path.join(env.PREVIEWS_DIR, slug);
-  const target = path.join(projectDir, String(number));
-  const staging = target + tmpSuffix();
-  const dist = path.join(env.WORKSPACES_DIR, slug, 'dist');
-  // A symlinked dist could point at the worker's own files (e.g. /proc/self) and publish them.
-  if (!(await lstat(dist)).isDirectory()) throw new Error('dist is not a plain directory');
-  await copyRegularFiles(dist, staging);
-  await rm(target, { recursive: true, force: true });
-  await rename(staging, target);
+  try {
+    await materializeVersion(ctx, { projectId, slug, versionId, targetDir: buildDir });
+    const { exitCode, output } = await runOneShot({
+      projectId,
+      slug,
+      dir: buildRel,
+      cmd: ['pnpm', 'build'],
+      memoryBytes: BUILD_MEMORY,
+      timeoutMs: BUILD_TIMEOUT_MS,
+    });
+    if (exitCode !== 0) {
+      const error = `build exited with ${exitCode}:\n${output.slice(-4000)}`;
+      await ctx.db
+        .insert(deployments)
+        .values({ projectId, versionId, path: rel, status: 'failed', error });
+      throw new Error(error);
+    }
+
+    const target = path.join(projectDir, String(number));
+    const staging = target + tmpSuffix();
+    const dist = path.join(buildDir, 'dist');
+    // A symlinked dist could point at the worker's own files (e.g. /proc/self) and publish them.
+    if (!(await lstat(dist)).isDirectory()) throw new Error('dist is not a plain directory');
+    await copyRegularFiles(dist, staging);
+    await rm(target, { recursive: true, force: true });
+    await rename(staging, target);
+  } finally {
+    await rm(buildDir, { recursive: true, force: true });
+  }
 
   await swapCurrentLinkIfNewer(projectDir, number);
 
