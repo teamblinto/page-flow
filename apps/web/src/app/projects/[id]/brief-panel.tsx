@@ -111,8 +111,8 @@ export function BriefPanel({ projectId }: { projectId: string }) {
   useEffect(() => () => source.current?.close(), []);
 
   const loadAssets = useCallback(
-    () =>
-      fetch(`/api/projects/${projectId}/assets`)
+    (signal: AbortSignal) =>
+      fetch(`/api/projects/${projectId}/assets`, { signal })
         .then(async (res) => {
           if (!res.ok) throw new Error();
           const { assets } = (await res.json()) as { assets: Asset[] };
@@ -121,20 +121,38 @@ export function BriefPanel({ projectId }: { projectId: string }) {
           setSelected((s) => s.filter((id) => ids.has(id)));
           setPending((p) => reconcileUploads(p, ids, Date.now()));
         })
-        // A failed poll is retried on the next tick; timeouts still apply via Date.now().
-        .catch(() => setPending((p) => reconcileUploads(p, new Set(), Date.now()))),
+        .catch(() => {
+          if (signal.aborted) return;
+          // A failed poll is retried on the next tick; timeouts still apply via Date.now().
+          setPending((p) => reconcileUploads(p, new Set(), Date.now()));
+        }),
     [projectId],
   );
 
   useEffect(() => {
-    void loadAssets();
+    const ac = new AbortController();
+    void loadAssets(ac.signal);
+    return () => ac.abort();
   }, [loadAssets]);
 
   const polling = isPolling(pending);
   useEffect(() => {
     if (!polling) return;
-    const id = setInterval(() => void loadAssets(), UPLOAD_POLL_MS);
-    return () => clearInterval(id);
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    // A timeout chain, not an interval: the next poll starts only after this one settles.
+    const tick = () => {
+      timer = setTimeout(() => {
+        void loadAssets(ac.signal).then(() => {
+          if (!ac.signal.aborted) tick();
+        });
+      }, UPLOAD_POLL_MS);
+    };
+    tick();
+    return () => {
+      ac.abort();
+      clearTimeout(timer);
+    };
   }, [polling, loadAssets]);
 
   async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
