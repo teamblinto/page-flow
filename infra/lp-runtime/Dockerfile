@@ -1,7 +1,10 @@
 FROM node:24-slim
 # COREPACK_HOME outside /root so the non-root user can run the prepared pnpm.
+# The first pnpm run downloads its native binary next to the corepack wrapper; do it here so
+# containers started with --network none never need to.
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COREPACK_HOME=/opt/corepack
-RUN corepack enable && corepack prepare pnpm@12.18.0 --activate && chmod -R a+rX /opt/corepack
+RUN corepack enable && corepack prepare pnpm@12.18.0 --activate && pnpm --version \
+  && chmod -R a+rX /opt/corepack
 
 # Deps live in /node_modules, not /workspace/node_modules: Node, Vite, TypeScript and ESLint all
 # resolve by walking up parent directories, so a bind-mounted /workspace with no node_modules
