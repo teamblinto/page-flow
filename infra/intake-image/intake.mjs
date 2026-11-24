@@ -1,8 +1,8 @@
 // Runs only inside the page-flow-intake container (D15): no network, read-only rootfs, inputs at /in.
 // Usage: intake.mjs parse <assetId>:<pdf|docx|image> ...  (each file is mounted at /in/<assetId>)
 //        intake.mjs process  (raw image at /in/source, output written to /out, the only writable mount)
-import { createHash } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { link, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import mammoth from 'mammoth';
 import sharp from 'sharp';
@@ -100,12 +100,19 @@ export async function processFile(file, outDir) {
   } catch (err) {
     throw new Error(`could not process image: ${String(err?.message ?? err).slice(0, 200)}`);
   }
-  // Write then rename, so a killed container never leaves a partial final file. The temp name is
-  // fixed per output, so a retry overwrites any leftover; same bytes give the same final name.
+  // Write a unique temp file, then hard-link it into place: a killed container never leaves a partial
+  // final file, and link fails rather than overwrites, so an existing <hash>.<ext> (same bytes by hash)
+  // is kept. Leftover temp files are never read.
   const name = `${r.hash}.${r.ext}`;
-  const tmp = path.join(outDir, `.partial-${name}`);
-  await writeFile(tmp, r.data);
-  await rename(tmp, path.join(outDir, name));
+  const tmp = path.join(outDir, `.partial-${randomUUID()}-${name}`);
+  await writeFile(tmp, r.data, { flag: 'wx' });
+  try {
+    await link(tmp, path.join(outDir, name)).catch((err) => {
+      if (err.code !== 'EEXIST') throw err;
+    });
+  } finally {
+    await rm(tmp, { force: true });
+  }
   return { hash: r.hash, mime: r.mime, width: r.width, height: r.height };
 }
 
