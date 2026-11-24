@@ -1,0 +1,29 @@
+// Copied to src/sections/custom/X.tsx by check-template-lint.sh (.txt keeps the repo's own lint
+// off it). Every line marked "expect" must get a lint error.
+export default function X() {
+  void fetch('/api'); // expect
+  void window.fetch('/api'); // expect
+  void new XMLHttpRequest(); // expect
+  void new WebSocket('wss://example.com'); // expect
+  void eval('1'); // expect
+  void new Function('return 1'); // expect
+  void import('https://example.com/x.js'); // expect
+  const spec = 'https://example.com/x.js';
+  void import(spec); // expect
+  // eslint-disable-next-line no-restricted-globals
+  void fetch('/api'); // expect
+  /* eslint-disable */
+  void fetch('/api'); // expect
+  /* eslint-enable */
+  void top!.fetch('/api'); // expect
+  void parent.fetch('/api'); // expect
+  void frames.fetch('/api'); // expect
+  void opener.fetch('/api'); // expect
+  const w = window;
+  void w.fetch('/api'); // expect
+  void window['fetch']('/api'); // expect
+  const { fetch: f } = window; // expect
+  void f;
+  void navigator.sendBeacon('/api'); // expect
+  return null;
+}
