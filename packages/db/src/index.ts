@@ -8,3 +8,4 @@ export {
   releaseProjectLease,
 } from './access.js';
 export { appendRunEvent, audit } from './events.js';
+export { createVersion, readVersionFiles } from './versions.js';

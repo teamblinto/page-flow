@@ -43,6 +43,7 @@ export const JOBS = {
   githubSync: 'github-sync',
   repoCreate: 'repo-create',
   alerts: 'alerts',
+  workspaceReset: 'workspace-reset',
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads = {
@@ -52,7 +53,10 @@ export type JobPayloads = {
   'github-sync': { projectId: string };
   'repo-create': { projectId: string };
   alerts: Record<string, never>;
+  'workspace-reset': WorkspaceResetPayload;
 };
+export const workspaceResetPayloadSchema = z.object({ projectId: z.uuid() });
+export type WorkspaceResetPayload = z.infer<typeof workspaceResetPayloadSchema>;
 
 export const RUN_EVENTS_CHANNEL = 'run_events';
 export const runEventNotifySchema = z.object({ runId: z.string(), seq: z.number().int() });

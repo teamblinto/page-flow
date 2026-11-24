@@ -7,6 +7,7 @@ import {
   runEventSchema,
   signPreviewToken,
   verifyPreviewToken,
+  workspaceResetPayloadSchema,
 } from './index.js';
 
 describe('SLUG_REGEX', () => {
@@ -97,5 +98,13 @@ describe('misc', () => {
   it('validates run events', () => {
     expect(runEventSchema.safeParse({ type: 'done' }).success).toBe(true);
     expect(runEventSchema.safeParse({ type: 'status', status: 'nope' }).success).toBe(false);
+  });
+});
+
+describe('workspaceResetPayloadSchema', () => {
+  it('requires a uuid projectId', () => {
+    const projectId = '6f1c2b1e-8a4d-4c3b-9f2e-1a2b3c4d5e6f';
+    expect(workspaceResetPayloadSchema.parse({ projectId })).toEqual({ projectId });
+    expect(workspaceResetPayloadSchema.safeParse({ projectId: '../x' }).success).toBe(false);
   });
 });

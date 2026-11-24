@@ -1,18 +1,15 @@
-import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { desc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Logger } from 'pino';
 import {
   acquireProjectLease,
   appendRunEvent,
-  fileContents,
+  createVersion,
   messages,
-  projectState,
   projects,
   releaseProjectLease,
   runs,
-  versions,
   type Db,
 } from '@page-flow/db';
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
@@ -22,63 +19,6 @@ import { env } from '../env.js';
 export type Ctx = { db: Db; boss: PgBoss; log: Logger };
 
 const VERSION_WRITE_MARGIN_MS = 5 * 60_000;
-
-const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
-
-async function createVersion(
-  db: Db,
-  opts: {
-    projectId: string;
-    changed: Map<string, string>;
-    summary: string;
-    authorId: string | null;
-  },
-) {
-  return db.transaction(async (tx) => {
-    const rows = [...opts.changed].map(([p, content]) => ({
-      path: p,
-      hash: sha256(content),
-      content,
-    }));
-    await tx
-      .insert(fileContents)
-      .values(rows.map(({ hash, content }) => ({ projectId: opts.projectId, hash, content })))
-      .onConflictDoNothing();
-    await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(eq(projects.id, opts.projectId))
-      .for('update');
-    const [parent] = await tx
-      .select({ id: versions.id, number: versions.number, manifest: versions.manifest })
-      .from(versions)
-      .where(eq(versions.projectId, opts.projectId))
-      .orderBy(desc(versions.number))
-      .limit(1);
-    // shortcut: with no parent the manifest holds only the changed files; fine until generate creates v1.
-    const manifest = {
-      ...parent?.manifest,
-      ...Object.fromEntries(rows.map((r) => [r.path, r.hash])),
-    };
-    const [version] = await tx
-      .insert(versions)
-      .values({
-        projectId: opts.projectId,
-        parentId: parent?.id ?? null,
-        number: (parent?.number ?? 0) + 1,
-        source: 'ai_run',
-        manifest,
-        summary: opts.summary,
-        authorId: opts.authorId,
-      })
-      .returning({ id: versions.id, number: versions.number });
-    await tx
-      .update(projectState)
-      .set({ baseVersionId: version!.id, dirty: false })
-      .where(eq(projectState.projectId, opts.projectId));
-    return version!;
-  });
-}
 
 export async function handleRun(
   ctx: Ctx,
@@ -151,7 +91,8 @@ export async function handleRun(
     if (state.changed.size > 0) {
       const version = await createVersion(db, {
         projectId: project.id,
-        changed: state.changed,
+        files: state.changed,
+        source: 'ai_run',
         summary,
         authorId: run.createdBy,
       });

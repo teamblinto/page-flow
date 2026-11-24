@@ -45,9 +45,11 @@ export const JOBS = {
   githubSync: 'github-sync',       // { projectId: string }
   repoCreate: 'repo-create',       // { projectId: string }
   alerts: 'alerts',                // cron, {}
+  workspaceReset: 'workspace-reset', // { projectId: string } — web asks the worker to rewrite the workspace from project_state.base_version_id
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads; // { 'run': { runId: string }; 'sandbox-start': { projectId: string }; ... } keyed by JOBS values
+export const workspaceResetPayloadSchema; // z.object({ projectId: z.uuid() }); the worker parses the job data with it
 
 export const RUN_EVENTS_CHANNEL = 'run_events';  // pg NOTIFY payload: JSON { runId, seq }
 
@@ -83,6 +85,14 @@ export function acquireProjectLease(db, { projectId, writer, ttlMs }): Promise<b
 export function releaseProjectLease(db, { projectId, writer }): Promise<void>;
 export function appendRunEvent(db, runId, event: RunEvent): Promise<number>; // next seq + pg_notify in one tx, returns seq
 export function audit(db, { actorId, action, projectId?, data? }): Promise<void>;
+// The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
+// sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
+// project_state.base_version_id and dirty = false. Throws if the project does not exist.
+export function createVersion(db, { projectId, files: Map<string, string>, removed?: string[], source: VersionSource,
+  summary: string, authorId: string | null }): Promise<{ id: string; number: number }>;
+// Source files from file_contents; manifest paths under public/assets/ are returned in assets (contents live in ASSETS_DIR).
+// Throws if the version is not in that project.
+export function readVersionFiles(db, { projectId, versionId }): Promise<{ number: number; files: Map<string, string>; assets: string[] }>;
 ```
 
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
@@ -106,7 +116,7 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 | `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                        |
 | `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers |
 | `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                       |
-| `ASSETS_DIR`                                            | web                           | `/srv/assets`                                                         |
+| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                         |
 | `LP_RUNTIME_IMAGE`                                      | worker                        | `lp-runtime:latest`                                                   |
 | `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                  |
 | `MAX_DEV_CONTAINERS`                                    | worker                        | `2`                                                                   |

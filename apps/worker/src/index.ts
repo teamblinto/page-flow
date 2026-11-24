@@ -25,6 +25,7 @@ const queues: Record<JobName, Omit<Queue, 'name'>> = {
   [JOBS.githubSync]: { ...retried, retryLimit: 10 },
   [JOBS.repoCreate]: { ...retried, retryLimit: 10 },
   [JOBS.alerts]: { retryLimit: 0, expireInSeconds: 120 },
+  [JOBS.workspaceReset]: { ...retried, expireInSeconds: 5 * 60 },
 };
 
 function work<N extends JobName>(

@@ -275,26 +275,28 @@ Check these three before building:
 
 Each decision is due before the earliest phase it blocks. No answer is recorded here until the owner decides.
 
-| ID  | Gap                                                                                       | Owner                          | Due                 | Status |
-| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ------------------- | ------ |
-| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12          | open   |
-| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2           | open   |
-| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2           | open   |
-| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2           | open   |
-| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1           | open   |
-| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3           | open   |
-| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5           | open   |
-| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6           | open   |
-| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13          | open   |
-| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7           | open   |
-| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9           | open   |
-| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8           | open   |
-| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9           | open   |
-| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9           | open   |
-| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3           | open   |
-| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6           | open   |
-| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | open   |
-| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate | open   |
-| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4           | open   |
+| ID  | Gap                                                                                       | Owner                          | Due                 | Status  |
+| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ------------------- | ------- |
+| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12          | open    |
+| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2           | open    |
+| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2           | open    |
+| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2           | open    |
+| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1           | decided |
+| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3           | open    |
+| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5           | open    |
+| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6           | open    |
+| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13          | open    |
+| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7           | open    |
+| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9           | open    |
+| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8           | open    |
+| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9           | open    |
+| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9           | open    |
+| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3           | open    |
+| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6           | open    |
+| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | open    |
+| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate | open    |
+| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4           | open    |
+
+**D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 
 The three diagrams in D1 (chat edit flow, Figma-to-code pipeline, roadmap) appear above only as placeholders; their source images are not in the repo, so they cannot be exported as text until the owner supplies them.
