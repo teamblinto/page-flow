@@ -58,6 +58,32 @@ export type JobPayloads = {
 export const workspaceResetPayloadSchema = z.object({ projectId: z.uuid() });
 export type WorkspaceResetPayload = z.infer<typeof workspaceResetPayloadSchema>;
 
+/** Exact semver (semver.org core + prerelease); no ranges, no `v`, no `latest`. No `+build`: Docker tags cannot hold `+`. */
+export const KIT_VERSION_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?$/;
+export const kitVersionSchema = z.string().max(128).regex(KIT_VERSION_RE);
+
+export const catalogComponentSchema = z.object({
+  name: z.string().min(1),
+  whenToUse: z.string(),
+  /** JSON Schema draft 2020-12 from `z.toJSONSchema`; consumers convert it with `z.fromJSONSchema`. */
+  propsSchema: z.record(z.string(), z.unknown()),
+  exampleProps: z.unknown(),
+});
+export type CatalogComponent = z.infer<typeof catalogComponentSchema>;
+
+export const catalogSchema = z.object({
+  kitVersion: kitVersionSchema,
+  components: z
+    .array(catalogComponentSchema)
+    .refine((cs) => new Set(cs.map((c) => c.name)).size === cs.length, 'duplicate component name'),
+});
+export type Catalog = z.infer<typeof catalogSchema>;
+
+/** The kit's `tokens.json`: group → token name → CSS value, e.g. `{ color: { primary: '#0a84ff' } }`. */
+export const themeTokensSchema = z.record(z.string(), z.record(z.string(), z.string()));
+export type ThemeTokens = z.infer<typeof themeTokensSchema>;
+
 export const RUN_EVENTS_CHANNEL = 'run_events';
 export const runEventNotifySchema = z.object({ runId: z.string(), seq: z.number().int() });
 export type RunEventNotify = z.infer<typeof runEventNotifySchema>;

@@ -51,6 +51,17 @@ export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads; // { 'run': { runId: string }; 'sandbox-start': { projectId: string }; ... } keyed by JOBS values
 export const workspaceResetPayloadSchema; // z.object({ projectId: z.uuid() }); the worker parses the job data with it
 
+// Kit catalogue (D2). Parse catalog.json / tokens.json with these before use.
+export const KIT_VERSION_RE;    // exact semver MAJOR.MINOR.PATCH[-prerelease]; no ranges, no 'v', no 'latest', no '+build' (Docker tags cannot hold '+')
+export const kitVersionSchema;  // z.string().max(128).regex(KIT_VERSION_RE)
+export const catalogComponentSchema; // type CatalogComponent
+//   { name: string (non-empty); whenToUse: string;
+//     propsSchema: Record<string, unknown>  // JSON Schema draft 2020-12 from z.toJSONSchema; must be a non-null object;
+//                                           // consumers convert it with z.fromJSONSchema (no meta-schema check here)
+//     exampleProps: unknown }
+export const catalogSchema;     // type Catalog = { kitVersion: string /* kitVersionSchema */; components: CatalogComponent[] /* unique names */ }
+export const themeTokensSchema; // type ThemeTokens = Record<group, Record<token, string>>, e.g. { color: { primary: '#0a84ff' } }
+
 export const RUN_EVENTS_CHANNEL = 'run_events';  // pg NOTIFY payload: JSON { runId, seq }
 
 export const SLUG_REGEX;   // lowercase a-z0-9 and single hyphens, 1-40 chars, no leading/trailing '-', no '--'
@@ -95,6 +106,8 @@ export function createVersion(db, { projectId, files: Map<string, string>, remov
 export function readVersionFiles(db, { projectId, versionId }): Promise<{ number: number; files: Map<string, string>; assets: string[] }>;
 ```
 
+`projects.kit_version` is `text NOT NULL` with no default: callers always store an exact version (`kitVersionSchema`), never `latest` (D4). Old dev rows holding `latest` are not backfilled; the worker rejects them before starting a container.
+
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
 
@@ -117,7 +130,9 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 | `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers |
 | `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                       |
 | `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                         |
-| `LP_RUNTIME_IMAGE`                                      | worker                        | `lp-runtime:latest`                                                   |
+| `LP_RUNTIME_IMAGE`                                      | worker                        | `lp-runtime` (repository, no tag; a tag is rejected at startup)       |
+| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                       |
+| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`      |
 | `PROJECTS_NETWORK`                                      | worker                        | `page-flow_projects`                                                  |
 | `MAX_DEV_CONTAINERS`                                    | worker                        | `2`                                                                   |
 | `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                              |
@@ -134,6 +149,14 @@ Each app parses its own env with Zod at startup and fails fast.
 - Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
 - Container labels: `page-flow.project=<projectId>`, `page-flow.slug=<slug>`, `page-flow.kind=dev|oneshot`.
 - Caddy: `app.<root>` → `web:3000`; `*.dev.<root>` and `*.preview.<root>` → `preview-gateway:8080`.
+
+## Kit and project template (D2, D3, D4)
+
+- Kit package: `@page-flow/lp-kit`, exact versions only. Each version ships `catalog.json` (`Catalog`) and `tokens.json` (`ThemeTokens`) at the package root. The worker never imports kit code.
+- `infra/kits.json`: `{ "current": "<semver>", "supported": ["<semver>", ...] }`. `current` is in `supported`; web's `LP_KIT_VERSION` must equal `current`.
+- Worker image: `${KITS_DIR}/<kitVersion>/catalog.json` and `${KITS_DIR}/<kitVersion>/tokens.json` for every supported version.
+- Runtime image: `${LP_RUNTIME_IMAGE}:<kitVersion>` per supported version, kit preinstalled. The worker runs the project's `kitVersion` and, before any container starts, rejects a version that fails `kitVersionSchema` or has no `${KITS_DIR}/<kitVersion>/`.
+- Project template: `infra/project-template/` (copied into the worker image). `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version in `package.json`, which has no `packageManager` field (D22).
 
 ## Preview access flow
 

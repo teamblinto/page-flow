@@ -124,4 +124,13 @@ describe.skipIf(!url)('db integration', () => {
         .values({ projectId, number: 3, parentId: v1!.id, source: 'manual', manifest: {} }),
     ).rejects.toMatchObject(PARENT_UNIQUE);
   });
+
+  it('requires an explicit kit version (no default)', async () => {
+    await expect(
+      pool.query(`INSERT INTO projects (slug, name, owner_id) VALUES ($1, 'K', $2)`, [
+        `k-${userId.slice(0, 8)}`,
+        userId,
+      ]),
+    ).rejects.toMatchObject({ code: '23502', column: 'kit_version' });
+  });
 });
