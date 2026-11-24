@@ -14,7 +14,7 @@ const BUILD_TIMEOUT_MS = 5 * 60_000;
 
 async function swapCurrentLinkIfNewer(projectDir: string, number: number): Promise<void> {
   const current = path.join(projectDir, 'current');
-  if (number < Number(await readlink(current).catch(() => '0'))) return;
+  if (number <= Number(await readlink(current).catch(() => '0'))) return;
   const tmpLink = current + tmpSuffix();
   await symlink(String(number), tmpLink);
   await rename(tmpLink, current);
@@ -33,6 +33,7 @@ const tmpSuffix = () => `.tmp-${randomBytes(4).toString('hex')}`;
 export async function handlePreviewBuild(
   ctx: Ctx,
   { projectId, versionId }: JobPayloads['preview-build'],
+  jobId: string,
 ): Promise<void> {
   const [row] = await ctx.db
     .select({ slug: projects.slug, number: versions.number })
@@ -45,7 +46,8 @@ export async function handlePreviewBuild(
   const rel = `${slug}/${number}`;
 
   // Built from the version itself, never the live workspace, so a later edit cannot leak into this number.
-  const buildRel = path.posix.join('.builds', slug, String(number));
+  // One directory per job: a retry or a second worker must not delete another build's directory mid-build.
+  const buildRel = path.posix.join('.builds', slug, `${number}-${jobId}`);
   const buildDir = path.join(env.WORKSPACES_DIR, buildRel);
   const projectDir = path.join(env.PREVIEWS_DIR, slug);
   try {

@@ -51,7 +51,7 @@ await syncDevContainers();
 
 await work(JOBS.run, (data, signal) => handleRun(ctx, data, signal));
 await work(JOBS.sandboxStart, (data) => handleSandboxStart(ctx, data));
-await work(JOBS.previewBuild, (data) => handlePreviewBuild(ctx, data));
+await work(JOBS.previewBuild, (data, _signal, jobId) => handlePreviewBuild(ctx, data, jobId));
 await work(JOBS.githubSync, (data) => handleGithubSync(ctx, data));
 await work(JOBS.repoCreate, (data) => handleRepoCreate(ctx, data));
 await work(JOBS.alerts, () => handleAlerts(ctx));

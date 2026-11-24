@@ -124,8 +124,9 @@ describe.skipIf(!url)('preview build', () => {
       await mkdir(path.join(env.WORKSPACES_DIR, slug), { recursive: true });
       await writeFile(path.join(env.WORKSPACES_DIR, slug, 'index.html'), '<h1>live-workspace</h1>');
 
-      await handlePreviewBuild(ctx, { projectId, versionId: v2.id });
-      await handlePreviewBuild(ctx, { projectId, versionId: v1.id });
+      const [job2, job1] = [randomUUID(), randomUUID()];
+      await handlePreviewBuild(ctx, { projectId, versionId: v2.id }, job2);
+      await handlePreviewBuild(ctx, { projectId, versionId: v1.id }, job1);
 
       const built = (n: number) =>
         readFile(path.join(env.PREVIEWS_DIR, slug, String(n), 'index.html'), 'utf8');
@@ -142,8 +143,8 @@ describe.skipIf(!url)('preview build', () => {
       ]);
       if (!real) {
         expect(fake.runOneShot.mock.calls.map(([o]) => o.dir)).toEqual([
-          `.builds/${slug}/2`,
-          `.builds/${slug}/1`,
+          `.builds/${slug}/2-${job2}`,
+          `.builds/${slug}/1-${job1}`,
         ]);
       }
     },
@@ -157,14 +158,34 @@ describe.skipIf(!url)('preview build', () => {
       const v1 = await version(projectId, site('broken'));
       fake.runOneShot.mockResolvedValueOnce({ exitCode: 1, output: 'type error' });
 
-      await expect(handlePreviewBuild(ctx, { projectId, versionId: v1.id })).rejects.toThrow(
-        /exited with 1/,
-      );
+      await expect(
+        handlePreviewBuild(ctx, { projectId, versionId: v1.id }, randomUUID()),
+      ).rejects.toThrow(/exited with 1/);
 
       expect(await readdir(path.join(env.WORKSPACES_DIR, '.builds', slug))).toEqual([]);
       await expect(readdir(path.join(env.PREVIEWS_DIR, slug))).rejects.toThrow(/ENOENT/);
       const [row] = await db.select().from(deployments).where(eq(deployments.projectId, projectId));
       expect(row!.status).toBe('failed');
+    },
+  );
+
+  it.skipIf(real)(
+    "a second job for the same version does not delete the first job's build directory",
+    async () => {
+      const { projectId, slug } = await newProject();
+      const v1 = await version(projectId, site('same-version'));
+      const build = fake.runOneShot.getMockImplementation()!;
+      // While job A builds, job B (a retry or a second worker) builds the same version to completion.
+      fake.runOneShot.mockImplementationOnce(async (opts) => {
+        await handlePreviewBuild(ctx, { projectId, versionId: v1.id }, randomUUID());
+        return build(opts);
+      });
+
+      await handlePreviewBuild(ctx, { projectId, versionId: v1.id }, randomUUID());
+
+      const built = await readFile(path.join(env.PREVIEWS_DIR, slug, '1', 'index.html'), 'utf8');
+      expect(built).toContain('same-version');
+      expect(await readdir(path.join(env.WORKSPACES_DIR, '.builds', slug))).toEqual([]);
     },
   );
 });

@@ -29,10 +29,13 @@ function assertSlug(slug: string) {
   if (!SLUG_REGEX.test(slug)) throw new Error(`invalid slug: ${slug}`);
 }
 
-/** `dir` is relative to WORKSPACES_DIR: a project's workspace (`<slug>`) or a build directory. */
-function assertWorkspaceDir(dir: string) {
-  if (path.posix.isAbsolute(dir) || path.posix.normalize(dir) !== dir || dir.startsWith('..')) {
-    throw new Error(`invalid workspace dir: ${dir}`);
+const BUILD_DIR = /^\.builds\/([^/]+)\/\d+-[0-9a-f-]{36}$/;
+
+/** A container may mount only that project's workspace (`<slug>`) or one of its build directories. */
+export function assertMountDir(slug: string, dir: string) {
+  assertSlug(slug);
+  if (dir !== slug && BUILD_DIR.exec(dir)?.[1] !== slug) {
+    throw new Error(`invalid mount dir: ${dir}`);
   }
 }
 
@@ -41,7 +44,6 @@ function hardenedHostConfig(
   networkMode: string,
   memoryBytes: number,
 ): Docker.HostConfig {
-  assertWorkspaceDir(dir);
   return {
     Binds: [`${path.posix.join(env.WORKSPACES_HOST_DIR, dir)}:/workspace:rw`],
     ReadonlyRootfs: true,
@@ -79,7 +81,7 @@ export function runOneShot(opts: {
   memoryBytes: number;
   timeoutMs: number;
 }): Promise<{ exitCode: number; output: string }> {
-  assertSlug(opts.slug);
+  assertMountDir(opts.slug, opts.dir);
   return inBuildSlot(async () => {
     const container = await docker.createContainer({
       ...baseContainer({ id: opts.projectId, slug: opts.slug }, 'oneshot'),
