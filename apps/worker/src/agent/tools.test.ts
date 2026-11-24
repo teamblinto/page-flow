@@ -72,6 +72,8 @@ describe('resolveWorkspacePath', () => {
     '.env.local',
     'node_modules/x/index.js',
     'src/package.json',
+    'public/assets/logo.png',
+    'public/assets/img/a.svg',
   ])('denies writes to %s', async (p) => {
     expect(writeDenyReason(p)).not.toBeNull();
     await expect(resolveWorkspacePath(root, p, { write: true })).rejects.toThrow();
@@ -80,6 +82,11 @@ describe('resolveWorkspacePath', () => {
   it('allows reads of config files but not writes', async () => {
     expect((await resolveWorkspacePath(root, 'package.json')).rel).toBe('package.json');
     expect(writeDenyReason('src/App.tsx')).toBeNull();
+  });
+
+  it('explains that assets are not text files', () => {
+    expect(writeDenyReason('public/assets/logo.png')).toMatch(/assets/);
+    expect(writeDenyReason('public/robots.txt')).toBeNull();
   });
 });
 

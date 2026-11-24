@@ -45,6 +45,9 @@ export function writeDenyReason(rel: string): string | null {
   if (base.startsWith('dockerfile') || base === '.dockerignore')
     return 'Docker files are read-only';
   if (base.startsWith('.env')) return 'env files are read-only';
+  // createVersion rejects these paths: assets live in ASSETS_DIR, not as text in a version.
+  if (rel.startsWith('public/assets/'))
+    return 'public/assets/ holds uploaded images and is read-only; reference existing assets by path';
   return null;
 }
 
