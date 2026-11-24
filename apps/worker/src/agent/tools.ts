@@ -46,7 +46,8 @@ export function writeDenyReason(rel: string): string | null {
     return 'Docker files are read-only';
   if (base.startsWith('.env')) return 'env files are read-only';
   // createVersion rejects these paths: assets live in ASSETS_DIR, not as text in a version.
-  if (rel.startsWith('public/assets/'))
+  // Case-insensitive so a case-insensitive filesystem cannot reach a real asset via Public/Assets/.
+  if (rel.toLowerCase().startsWith('public/assets/'))
     return 'public/assets/ holds uploaded images and is read-only; reference existing assets by path';
   return null;
 }

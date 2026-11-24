@@ -84,6 +84,17 @@ describe('resolveWorkspacePath', () => {
     expect(writeDenyReason('src/App.tsx')).toBeNull();
   });
 
+  it.each([
+    './public/assets/x',
+    'public//assets/x',
+    'src/../public/assets/x',
+    'Public/Assets/x.svg',
+    'PUBLIC/assets/x',
+    '.\\public\\ASSETS\\x',
+  ])('denies writes to asset path variant %j', async (p) => {
+    await expect(resolveWorkspacePath(root, p, { write: true })).rejects.toThrow(/assets/i);
+  });
+
   it('explains that assets are not text files', () => {
     expect(writeDenyReason('public/assets/logo.png')).toMatch(/assets/);
     expect(writeDenyReason('public/robots.txt')).toBeNull();
