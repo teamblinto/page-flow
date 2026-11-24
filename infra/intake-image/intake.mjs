@@ -1,6 +1,9 @@
 // Runs only inside the page-flow-intake container (D15): no network, read-only rootfs, inputs at /in.
 // Usage: intake.mjs parse <assetId>:<pdf|docx|image> ...  (each file is mounted at /in/<assetId>)
-import { readFile } from 'node:fs/promises';
+//        intake.mjs process  (raw image at /in/source, output written to /out, the only writable mount)
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import mammoth from 'mammoth';
 import sharp from 'sharp';
 import { extractText, getDocumentProxy } from 'unpdf';
@@ -55,6 +58,55 @@ export async function parse(items) {
   return docs;
 }
 
+// Decoding a bigger image would exhaust the container's memory cap before sharp notices.
+const MAX_INPUT_PIXELS = 50_000_000;
+const MAX_DIMENSION = 4096;
+// SVG is rasterised so no script, handler or external reference survives; the raw SVG is never served.
+const OUTPUT = {
+  png: { ext: 'png', mime: 'image/png' },
+  jpeg: { ext: 'jpg', mime: 'image/jpeg' },
+  webp: { ext: 'webp', mime: 'image/webp' },
+  gif: { ext: 'gif', mime: 'image/gif' },
+  svg: { ext: 'png', mime: 'image/png', as: 'png' },
+};
+
+/** Re-encodes an allowed image. Metadata and any bytes after the image data are dropped by the decode/encode. */
+export async function processImage(buf) {
+  const { format } = await sharp(buf, { limitInputPixels: MAX_INPUT_PIXELS }).metadata();
+  const out = OUTPUT[format];
+  if (!out) throw new Error(`unsupported image format: ${String(format).slice(0, 20)}`);
+  const animated = format === 'gif' || format === 'webp';
+  let img = sharp(buf, { limitInputPixels: MAX_INPUT_PIXELS, animated });
+  if (format === 'jpeg') img = img.rotate(); // apply EXIF orientation before the EXIF is stripped
+  const data = await img
+    .resize(MAX_DIMENSION, MAX_DIMENSION, { fit: 'inside', withoutEnlargement: true })
+    .toFormat(out.as ?? format)
+    .toBuffer();
+  const meta = await sharp(data, { animated }).metadata();
+  return {
+    data,
+    hash: createHash('sha256').update(data).digest('hex'),
+    ext: out.ext,
+    mime: out.mime,
+    width: meta.width,
+    height: meta.pageHeight ?? meta.height,
+  };
+}
+
+export async function processFile(file, outDir) {
+  let r;
+  try {
+    r = await processImage(await readFile(file));
+  } catch (err) {
+    throw new Error(`could not process image: ${String(err?.message ?? err).slice(0, 200)}`);
+  }
+  // Same bytes give the same name, so a retried job finds its earlier output.
+  await writeFile(path.join(outDir, `${r.hash}.${r.ext}`), r.data, { flag: 'wx' }).catch((err) => {
+    if (err.code !== 'EEXIST') throw err;
+  });
+  return { hash: r.hash, mime: r.mime, width: r.width, height: r.height };
+}
+
 function usage(message) {
   process.stderr.write(`${message}\n`);
   process.exit(2);
@@ -64,15 +116,21 @@ if (import.meta.main) {
   // Library chatter must not reach stdout, which carries only the JSON result.
   console.log = console.info = console.warn = console.debug = console.error;
   const [cmd, ...args] = process.argv.slice(2);
-  if (cmd !== 'parse') usage(`unknown command: ${cmd ?? '(none)'}`);
-  if (args.length === 0) usage('parse needs at least one <assetId>:<kind>');
-  const items = args.map((a) => {
-    const m = ARG_RE.exec(a);
-    if (!m) usage(`bad argument: ${a.slice(0, 100)}`);
-    return { assetId: m[1], kind: m[2], file: `/in/${m[1]}` };
-  });
+  let run;
+  if (cmd === 'process') {
+    if (args.length) usage('process takes no arguments');
+    run = () => processFile('/in/source', '/out');
+  } else if (cmd === 'parse') {
+    if (args.length === 0) usage('parse needs at least one <assetId>:<kind>');
+    const items = args.map((a) => {
+      const m = ARG_RE.exec(a);
+      if (!m) usage(`bad argument: ${a.slice(0, 100)}`);
+      return { assetId: m[1], kind: m[2], file: `/in/${m[1]}` };
+    });
+    run = () => parse(items);
+  } else usage(`unknown command: ${cmd ?? '(none)'}`);
   try {
-    const json = JSON.stringify(await parse(items));
+    const json = JSON.stringify(await run());
     process.stdout.write(json, () => process.exit(0));
   } catch (err) {
     process.stderr.write(`${err?.message ?? err}\n`);

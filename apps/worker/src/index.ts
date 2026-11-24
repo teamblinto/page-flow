@@ -4,6 +4,7 @@ import { createDb } from '@page-flow/db';
 import { JOBS, type JobName, type JobPayloads } from '@page-flow/shared';
 import { env } from './env.js';
 import { handleAlerts } from './jobs/alerts.js';
+import { handleAssetProcess } from './jobs/asset-process.js';
 import { handleGithubSync } from './jobs/github-sync.js';
 import { handlePreviewBuild } from './jobs/preview-build.js';
 import { handleRepoCreate } from './jobs/repo-create.js';
@@ -57,6 +58,7 @@ await work(JOBS.githubSync, (data) => handleGithubSync(ctx, data));
 await work(JOBS.repoCreate, (data) => handleRepoCreate(ctx, data));
 await work(JOBS.alerts, () => handleAlerts(ctx));
 await work(JOBS.workspaceReset, (data, _signal, jobId) => handleWorkspaceReset(ctx, data, jobId));
+await work(JOBS.assetProcess, (data) => handleAssetProcess(ctx, data));
 await boss.schedule(JOBS.alerts, '*/5 * * * *');
 
 const reaper = setInterval(() => {

@@ -1,14 +1,26 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. Docker is mocked.
 import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assets, createDb, projects, user } from '@page-flow/db';
 import { parseUploads } from './intake-parse.js';
 import type { Ctx } from './run.js';
 
 const fake = vi.hoisted(() => ({ runOneShot: vi.fn() }));
+const assetsDir = await vi.hoisted(async () => {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  return mkdtemp(join(tmpdir(), 'pf-parse-assets-'));
+});
 vi.mock('../sandbox/docker.js', () => fake);
 vi.mock('../env.js', () => ({
-  env: { INTAKE_IMAGE: 'page-flow-intake:test', ASSETS_HOST_DIR: '/host/assets' },
+  env: {
+    INTAKE_IMAGE: 'page-flow-intake:test',
+    ASSETS_HOST_DIR: '/host/assets',
+    ASSETS_DIR: assetsDir,
+  },
 }));
 
 const url = process.env.TEST_DATABASE_URL;
@@ -34,7 +46,11 @@ describe.skipIf(!url)('parseUploads', () => {
     return p!.id;
   }
 
-  async function asset(projectId: string, over: Partial<typeof assets.$inferInsert> = {}) {
+  async function asset(
+    projectId: string,
+    over: Partial<typeof assets.$inferInsert> = {},
+    withFile = true,
+  ) {
     const hash = randomUUID().replaceAll('-', '').repeat(2);
     const [a] = await db
       .insert(assets)
@@ -49,6 +65,11 @@ describe.skipIf(!url)('parseUploads', () => {
         ...over,
       })
       .returning();
+    if (withFile) {
+      const file = path.join(assetsDir, a!.path);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, 'raw');
+    }
     return a!;
   }
 
@@ -60,6 +81,7 @@ describe.skipIf(!url)('parseUploads', () => {
   beforeEach(() => vi.clearAllMocks());
   afterAll(async () => {
     await pool.end();
+    await rm(assetsDir, { recursive: true, force: true });
   });
 
   it('runs the intake image on read-only binds of the raw files and returns the parsed docs', async () => {
@@ -117,9 +139,18 @@ describe.skipIf(!url)('parseUploads', () => {
 
   it('refuses a stored path outside its project raw folder', async () => {
     const projectId = await newProject();
-    const a = await asset(projectId, { path: `raw/${projectId}/../../etc/passwd` });
+    const a = await asset(projectId, { path: `raw/${projectId}/../../etc/passwd` }, false);
     await expect(parseUploads(ctx, { projectId, assetIds: [a.id] })).rejects.toThrow(
       /invalid path/,
+    );
+    expect(fake.runOneShot).not.toHaveBeenCalled();
+  });
+
+  it('refuses an upload whose raw file is missing, so Docker never binds a missing path', async () => {
+    const projectId = await newProject();
+    const a = await asset(projectId, {}, false);
+    await expect(parseUploads(ctx, { projectId, assetIds: [a.id] })).rejects.toThrow(
+      /no stored file/,
     );
     expect(fake.runOneShot).not.toHaveBeenCalled();
   });

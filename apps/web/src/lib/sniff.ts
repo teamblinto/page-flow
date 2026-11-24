@@ -3,7 +3,14 @@ const has = (b: Buffer, sig: number[] | string, offset = 0) => {
   return b.subarray(offset, offset + s.length).equals(s);
 };
 
-/** Type from magic bytes only; the claimed content type is ignored. SVG is not accepted yet. */
+// Optional BOM (\s matches it), XML declaration, comments and doctype, then the <svg> root element.
+const SVG_START =
+  /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>[]*(\[[\s\S]*?\])?\s*>\s*)*<svg[\s/>]/i;
+
+/**
+ * Type from magic bytes only; the claimed content type and file name are ignored.
+ * SVG is accepted only as an upload to rasterise: the raw bytes are never served (D15).
+ */
 export function sniff(b: Buffer): { ext: string; mime: string } | null {
   if (has(b, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
     return { ext: 'png', mime: 'image/png' };
@@ -18,5 +25,7 @@ export function sniff(b: Buffer): { ext: string; mime: string } | null {
       mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     };
   }
+  if (SVG_START.test(b.subarray(0, 4096).toString('utf8')))
+    return { ext: 'svg', mime: 'image/svg+xml' };
   return null;
 }

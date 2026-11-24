@@ -107,6 +107,8 @@ export type ImageOneShot = {
   cmd: string[];
   /** [host path, container path]; always read-only. */
   readOnlyBinds: [string, string][];
+  /** [host dir, container path]; the only writable mount besides /tmp. */
+  writableBind?: [string, string];
   memoryBytes: number;
   timeoutMs: number;
   maxStdoutBytes: number;
@@ -133,7 +135,25 @@ function runImageOneShot(opts: ImageOneShot) {
       AttachStdout: true,
       AttachStderr: true,
       HostConfig: {
-        Binds: opts.readOnlyBinds.map(([host, target]) => `${host}:${target}:ro`),
+        // Mounts, not Binds: a missing source fails the create instead of Docker making a root-owned directory there.
+        Mounts: [
+          ...opts.readOnlyBinds.map(([Source, Target]) => ({
+            Type: 'bind' as const,
+            Source,
+            Target,
+            ReadOnly: true,
+          })),
+          ...(opts.writableBind
+            ? [
+                {
+                  Type: 'bind' as const,
+                  Source: opts.writableBind[0],
+                  Target: opts.writableBind[1],
+                  ReadOnly: false,
+                },
+              ]
+            : []),
+        ],
         ReadonlyRootfs: true,
         Tmpfs: { '/tmp': 'rw,nosuid,nodev,noexec,size=64m' },
         CapDrop: ['ALL'],

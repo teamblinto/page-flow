@@ -165,7 +165,9 @@ describe('image one-shot', () => {
       HostConfig: {
         NetworkMode: 'none',
         ReadonlyRootfs: true,
-        Binds: ['/srv/assets/raw/p/a.pdf:/in/a:ro'],
+        Mounts: [
+          { Type: 'bind', Source: '/srv/assets/raw/p/a.pdf', Target: '/in/a', ReadOnly: true },
+        ],
         CapDrop: ['ALL'],
         SecurityOpt: ['no-new-privileges'],
         Memory: 256 * 1024 ** 2,
@@ -174,6 +176,26 @@ describe('image one-shot', () => {
     });
     expect(opts.HostConfig.PidsLimit).toBeGreaterThan(0);
     expect(Object.keys(opts.HostConfig.Tmpfs)).toEqual(['/tmp']);
+    // Binds would let Docker create a directory at a missing source path.
+    expect(opts.HostConfig.Binds).toBeUndefined();
+  });
+
+  it('adds the one writable bind after the read-only ones', async () => {
+    setup([[1, '{}']], async () => ({ StatusCode: 0 }));
+    await runOneShot({
+      projectId: randomUUID(),
+      image: 'page-flow-intake:latest',
+      cmd: ['process'],
+      readOnlyBinds: [['/srv/assets/raw/p/a.png', '/in/source']],
+      writableBind: ['/srv/assets/processed/p', '/out'],
+      memoryBytes: 1,
+      timeoutMs: 10_000,
+      maxStdoutBytes: 1000,
+    });
+    expect(fake.createContainer.mock.calls[0]![0].HostConfig.Mounts).toEqual([
+      { Type: 'bind', Source: '/srv/assets/raw/p/a.png', Target: '/in/source', ReadOnly: true },
+      { Type: 'bind', Source: '/srv/assets/processed/p', Target: '/out', ReadOnly: false },
+    ]);
   });
 
   it('keeps stderr out of stdout', async () => {

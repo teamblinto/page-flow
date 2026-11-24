@@ -1,3 +1,4 @@
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -29,6 +30,15 @@ const inputSchema = z.object({
 // D20 raw upload path; checked so a bad row can never bind another project's file or a path outside raw/.
 const RAW_PATH = /^raw\/([0-9a-f-]{36})\/[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
 
+/** Host path of a raw upload, after checking through the read-only ASSETS_DIR view that it is a file of this project. */
+export async function rawHostPath(projectId: string, asset: { id: string; path: string }) {
+  if (RAW_PATH.exec(asset.path)?.[1] !== projectId)
+    throw new Error(`Upload ${asset.id} has an invalid path.`);
+  const stat = await lstat(path.join(env.ASSETS_DIR, asset.path)).catch(() => null);
+  if (!stat?.isFile()) throw new Error(`Upload ${asset.id} has no stored file.`);
+  return path.posix.join(env.ASSETS_HOST_DIR, asset.path);
+}
+
 /**
  * Extracts text from a project's ready uploads in the intake image (D15).
  * Errors carry a message fit for the run stream; no document text is logged.
@@ -53,10 +63,8 @@ export async function parseUploads(
     if (a.status !== 'ready') throw new Error(`Upload ${id} is not ready (${a.status}).`);
     const kind = KIND_BY_MIME[a.mime];
     if (!kind) throw new Error(`Upload ${id} (${a.mime}) cannot be parsed.`);
-    if (RAW_PATH.exec(a.path)?.[1] !== projectId)
-      throw new Error(`Upload ${id} has an invalid path.`);
     cmd.push(`${id}:${kind}`);
-    readOnlyBinds.push([path.posix.join(env.ASSETS_HOST_DIR, a.path), `/in/${id}`]);
+    readOnlyBinds.push([await rawHostPath(projectId, a), `/in/${id}`]);
   }
 
   const { exitCode, output, stdout } = await runOneShot({

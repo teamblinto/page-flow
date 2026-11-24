@@ -17,9 +17,29 @@ describe('sniff', () => {
     ).toBe('docx');
   });
 
-  it('rejects svg, html, plain zips and empty input', () => {
-    expect(sniff(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull();
+  it('detects SVG, with or without a prolog, for rasterising', () => {
+    expect(sniff(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))?.mime).toBe(
+      'image/svg+xml',
+    );
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const prolog = Buffer.from('<?xml version="1.0"?>\n<!-- x -->\n<!DOCTYPE svg>\n<svg/>');
+    expect(sniff(Buffer.concat([bom, prolog]))?.ext).toBe('svg');
+  });
+
+  it('never types a PNG with an appended HTML payload as text/html', () => {
+    const polyglot = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from('<html><script>alert(1)</script></html>'),
+    ]);
+    expect(sniff(polyglot)).toEqual({ ext: 'png', mime: 'image/png' });
+  });
+
+  it('rejects html, svg-in-html, other types, plain zips and empty input', () => {
     expect(sniff(Buffer.from('<html>'))).toBeNull();
+    expect(sniff(Buffer.from('<html><svg></svg></html>'))).toBeNull();
+    expect(sniff(Buffer.from('<svgx>'))).toBeNull();
+    expect(sniff(Buffer.from('II*\0'))).toBeNull(); // TIFF
+    expect(sniff(Buffer.from('MZ\x90\0'))).toBeNull(); // Windows executable
     expect(sniff(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0]))).toBeNull();
     expect(sniff(Buffer.alloc(0))).toBeNull();
   });
