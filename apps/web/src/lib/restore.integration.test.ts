@@ -95,4 +95,39 @@ describe.skipIf(!url)('restoreVersion', () => {
     expect(state!.baseVersionId).toBe(restored.id);
     expect(state!.writer).toBeNull();
   });
+
+  it('gives a second concurrent restore by the same user 409', async () => {
+    const results = await Promise.allSettled([
+      restoreVersion(db, { projectId, number: 2, userId }),
+      restoreVersion(db, { projectId, number: 2, userId }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const [rejected] = results.filter((r) => r.status === 'rejected');
+    expect(rejected!.reason).toMatchObject({ status: 409, code: 'project_busy' });
+  });
+
+  it('refuses a restore whose target has an asset the latest version lacks', async () => {
+    const [p] = await db
+      .insert(projects)
+      .values({ slug: `a-${userId.slice(0, 8)}`, name: 'A', ownerId: userId, kitVersion: '0.0.0' })
+      .returning();
+    const pid = p!.id;
+    await db.insert(projectState).values({ projectId: pid });
+    const base = { projectId: pid, authorId: userId, summary: 's', source: 'generate' } as const;
+    const v1 = await createVersion(db, { ...base, files: new Map([['x.ts', 'x']]) });
+    // createVersion cannot add assets yet (open owner gap), so put one in v1's manifest directly.
+    const [row] = await db.select().from(versions).where(eq(versions.id, v1.id));
+    await db
+      .update(versions)
+      .set({ manifest: { ...row!.manifest, 'public/assets/abc.png': 'abc' } })
+      .where(eq(versions.id, v1.id));
+    await createVersion(db, { ...base, files: new Map(), removed: ['public/assets/abc.png'] });
+
+    await expect(restoreVersion(db, { projectId: pid, number: 1, userId })).rejects.toMatchObject({
+      status: 409,
+      code: 'restore_assets_missing',
+    });
+    const rows = await db.select().from(versions).where(eq(versions.projectId, pid));
+    expect(rows).toHaveLength(2);
+  });
 });
