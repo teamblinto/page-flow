@@ -7,8 +7,20 @@ const KIT_PACKAGE = '@page-flow/lp-kit';
 const COMPONENT_RE = /^[A-Z][A-Za-z0-9_$]*$/;
 const PROP_RE = /^[A-Za-z_$][\w$-]*$/;
 const CSS_NAME_RE = /^[a-z][a-z0-9-]*$/;
-// D7: these would let a spec value close the declaration or block and inject CSS.
-const CSS_VALUE_BAD = /[;{}<\n\r]/;
+// D7: these would let a spec value close the declaration or block, open a comment or escape, and inject CSS.
+const CSS_VALUE_BAD = /[;{}<\n\r\\]|\/\*|\*\//;
+// An unbalanced quote would swallow the rest of the file into a string; balanced ones are font stacks.
+const oddQuotes = (v: string) =>
+  (v.split('"').length - 1) % 2 === 1 || (v.split("'").length - 1) % 2 === 1;
+
+// A literal `__proto__` key sets the prototype instead of an own property once compiled.
+function rejectProto(v: unknown, where: string): void {
+  if (typeof v !== 'object' || v === null) return;
+  for (const [k, child] of Object.entries(v)) {
+    if (k === '__proto__') throw new Error(`${where}: __proto__ keys are not allowed`);
+    rejectProto(child, where);
+  }
+}
 
 const prettierOptions = { singleQuote: true, printWidth: 100 } as const;
 
@@ -39,6 +51,7 @@ function renderApp(spec: PageSpec, catalog: Catalog): string {
       throw new Error(`section ${i}: props must be an object`);
     }
     used.add(component);
+    rejectProto(props, `section ${i}`);
     const attrs = Object.entries(props).map(([k, v]) => {
       if (!PROP_RE.test(k)) throw new Error(`section ${i}: invalid prop name ${JSON.stringify(k)}`);
       return ` ${k}=${propValue(v)}`;
@@ -62,8 +75,10 @@ function renderTheme(theme: PageSpec['theme']): string {
     const g = cssName(group, 'group');
     for (const [token, { value }] of Object.entries(tokens)) {
       const t = cssName(token, 'token');
-      if (CSS_VALUE_BAD.test(value)) {
-        throw new Error(`invalid theme value for ${group}.${token}: contains ; { } < or a newline`);
+      if (CSS_VALUE_BAD.test(value) || oddQuotes(value)) {
+        throw new Error(
+          `invalid theme value for ${group}.${token}: contains ; { } < \\ /* */, a newline or an unbalanced quote`,
+        );
       }
       decls.push(`--${g}-${t}: ${value};`);
     }

@@ -144,10 +144,30 @@ describe('renderPage', () => {
     ).rejects.toThrow(/theme group/);
   });
 
-  it.each([';', '{', '}', '<', '\n'])('rejects a theme value containing %j', async (ch) => {
-    await expect(
-      renderPage(withTheme({ color: { primary: { value: `red${ch}x` } } }), catalog),
-    ).rejects.toThrow(/theme value/);
+  it.each([';', '{', '}', '<', '\n', '/*', '*/', '\\', '"', "'", `"a" 'b`])(
+    'rejects a theme value containing %j',
+    async (ch) => {
+      await expect(
+        renderPage(withTheme({ color: { primary: { value: `red${ch}x` } } }), catalog),
+      ).rejects.toThrow(/theme value/);
+    },
+  );
+
+  it('keeps balanced quotes in theme values', async () => {
+    const value = `"Inter", 'Helvetica Neue', sans-serif`;
+    const css = (await renderPage(withTheme({ font: { sans: { value } } }), catalog)).get(
+      'src/theme.css',
+    )!;
+    expect(css).toContain('--font-sans:');
+    expect(css).toContain('Inter');
+    expect(css).toContain('Helvetica Neue');
+  });
+
+  it.each([
+    ['a prop name', '{"__proto__": {"x": 1}}'],
+    ['a nested object key', '{"items": [{"meta": {"__proto__": {"x": 1}}}]}'],
+  ])('rejects __proto__ as %s', async (_, json) => {
+    await expect(renderPage(withProps(JSON.parse(json)), catalog)).rejects.toThrow(/__proto__/);
   });
 
   it('rejects unknown components, bad prop names and non-object props', async () => {
