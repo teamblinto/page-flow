@@ -12,11 +12,13 @@ import {
   projects,
   releaseProjectLease,
   runs,
+  userSpendTodayUsd,
   type Db,
 } from '@page-flow/db';
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
 import { runIntake } from '../agent/intake.js';
-import { RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
+import { refreshChatSummary } from '../agent/chat-summary.js';
+import { DAILY_BUDGET_USD, RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
 import { runPlan } from '../agent/plan.js';
 import { env } from '../env.js';
 import { resetWorkspace } from '../workspace/materialize.js';
@@ -65,6 +67,18 @@ export async function handleRun(
   if (role !== 'admin' && role !== 'member') {
     await finish('failed', 'You no longer have access to this project.');
     return;
+  }
+
+  // Generate renders a template and calls no model, so it is never refused.
+  if (run.kind !== 'generate' && run.createdBy) {
+    const spent = await userSpendTodayUsd(db, run.createdBy);
+    if (spent > DAILY_BUDGET_USD) {
+      await finish(
+        'failed',
+        `Daily AI budget used up: $${spent.toFixed(2)} of $${DAILY_BUDGET_USD} today. It resets at 00:00 UTC.`,
+      );
+      return;
+    }
   }
 
   const writer = `run:${runId}`;
@@ -143,6 +157,8 @@ export async function handleRun(
       await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
     }
     await finish('succeeded');
+    // After finish so the user is not kept waiting; it logs its own failure and never throws.
+    await refreshChatSummary({ db, log, runId, projectId: project.id });
   } catch (err) {
     // Intake, plan and generate errors can carry client material (prompt, parser output, spec); log the name only.
     const noWorkspace = run.kind === 'intake' || run.kind === 'plan';

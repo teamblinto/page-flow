@@ -1,10 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isStepCount, streamText, type LanguageModelUsage, type ModelMessage } from 'ai';
-import { and, desc, eq, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, lte, ne, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
-import { briefs, llmCalls, messages, runs, type Db, type projects } from '@page-flow/db';
+import { briefs, llmCalls, messages, runEvents, runs, type Db, type projects } from '@page-flow/db';
 import type { RunEvent } from '@page-flow/shared';
+import { loadCatalog } from '../kit/catalog.js';
 import { createCheckTool } from './check-tool.js';
 import { costUsd, resolveModel, type ModelRecord } from './models.js';
 import { createReadTools } from './read-tools.js';
@@ -16,8 +17,10 @@ export const MAX_STEPS = 12;
 export const MAX_REPAIRS = 3;
 const DEFAULT_MAX_TOKENS = 400_000;
 const DEFAULT_MAX_COST_USD = 2;
+/** Per-user spend since 00:00 UTC above which a run is refused before it starts (D8, docs/contracts.md). */
+export const DAILY_BUDGET_USD = 10;
 export const RUN_TIME_LIMIT_MS = 5 * 60_000;
-const HISTORY_TURNS = 6;
+export const HISTORY_TURNS = 6;
 const TEXT_DELTA_FLUSH_CHARS = 80;
 const MAX_TREE_ENTRIES = 300;
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.vite']);
@@ -87,7 +90,8 @@ async function fileTree(root: string, dir = '', out: string[] = []): Promise<str
   return out;
 }
 
-// Most stable first so provider prompt caching can reuse the prefix.
+// Most stable first so provider prompt caching can reuse the prefix: system rules (instructions),
+// catalogue + project summary, files in play, rolling summary + last turns, latest check errors.
 async function buildContext(db: Db, run: Run, project: Project, root: string) {
   const history = (
     await db
@@ -106,12 +110,36 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
     .where(eq(briefs.projectId, project.id))
     .orderBy(desc(briefs.revision))
     .limit(1);
+  const catalog = await loadCatalog(project.kitVersion);
+  const tokens = await readFile(path.join(root, 'src/theme.css'), 'utf8').catch(() => '(none)');
   const tree = await fileTree(root);
+  // Only the project's own state goes here: anything per-run would break the cached prefix.
   const summary = [
+    `## Catalogue (lp-kit ${catalog.kitVersion}; call get_component for props)\n${catalog.components.map((c) => `- ${c.name}: ${c.whenToUse}`).join('\n')}`,
     `# Project "${project.name}" (lp-kit ${project.kitVersion})`,
     `## Page Brief\n${brief ? JSON.stringify(brief.content, null, 2) : '(none)'}`,
+    `## Theme tokens (src/theme.css)\n${tokens}`,
     `## Files\n${tree.join('\n')}`,
+    `## Standing notes\n${project.standingNotes ?? '(none)'}`,
   ].join('\n\n');
+
+  // The newest check_result of an earlier edit run of this project, if it failed.
+  const [lastCheck] = await db
+    .select({ payload: runEvents.payload })
+    .from(runEvents)
+    .innerJoin(runs, eq(runs.id, runEvents.runId))
+    .where(
+      and(
+        eq(runs.projectId, project.id),
+        eq(runs.kind, 'edit'),
+        ne(runs.id, run.id),
+        eq(runEvents.type, 'check_result'),
+      ),
+    )
+    .orderBy(desc(runEvents.id))
+    .limit(1);
+  const check = lastCheck?.payload as { ok?: boolean; errors?: string[] } | undefined;
+  const checkErrors = check && check.ok === false ? (check.errors ?? []) : [];
 
   const selected = request.selectedElement as { file?: unknown } | null;
   let selectedFileSection = '';
@@ -124,9 +152,19 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
     }
   }
 
+  const text = (content: string): ModelMessage => ({ role: 'user', content });
   const prompt: ModelMessage[] = [
-    { role: 'user', content: [summary, selectedFileSection].filter(Boolean).join('\n\n') },
+    {
+      role: 'user',
+      content: summary,
+      providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
+    },
+    ...(selectedFileSection ? [text(selectedFileSection)] : []),
+    ...(project.chatSummary
+      ? [text(`## Earlier conversation (summary)\n${project.chatSummary}`)]
+      : []),
     ...history.map((m): ModelMessage => ({ role: m.role, content: m.content })),
+    ...(checkErrors.length ? [text(`## Latest check errors\n${checkErrors.join('\n')}`)] : []),
   ];
   return prompt;
 }

@@ -23,6 +23,7 @@ import { handleRun, type Ctx } from './run.js';
 
 const agent = vi.hoisted(() => ({
   RUN_TIME_LIMIT_MS: 60_000,
+  DAILY_BUDGET_USD: 10,
   runEditAgent: vi.fn<(opts: { root: string }) => Promise<never>>(),
 }));
 

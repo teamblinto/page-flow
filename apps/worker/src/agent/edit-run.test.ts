@@ -4,11 +4,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDb,
   createVersion,
+  llmCalls,
   messages,
   projectMembers,
   projectState,
@@ -22,7 +23,7 @@ import {
 import { env } from '../env.js';
 import { handleRun, type Ctx } from '../jobs/run.js';
 import { resetWorkspace } from '../workspace/materialize.js';
-import { MAX_REPAIRS, MAX_STEPS } from './loop.js';
+import { DAILY_BUDGET_USD, MAX_REPAIRS, MAX_STEPS } from './loop.js';
 
 const fake = vi.hoisted(() => ({ resolveModel: vi.fn(), runChecks: vi.fn() }));
 vi.mock('../env.js', () => ({ env: {} }));
@@ -104,7 +105,44 @@ describe.skipIf(!url)('edit run', () => {
   const userId = randomUUID();
   let base = '';
 
-  async function setup(request: string, limits: { maxTokens?: number } = {}) {
+  async function newUser() {
+    const id = randomUUID();
+    await db.insert(user).values({ id, name: 'User', email: `${id}@example.com` });
+    return id;
+  }
+
+  /** Records `usd` of model spend today on a past run by `createdBy`. */
+  async function spend(projectId: string, createdBy: string, usd: string) {
+    const [r] = await db
+      .insert(runs)
+      .values({ projectId, kind: 'edit', status: 'succeeded', createdBy })
+      .returning();
+    await db
+      .insert(llmCalls)
+      .values({ runId: r!.id, provider: 'anthropic', model: 'mock', costUsd: usd, latencyMs: 1 });
+  }
+
+  async function newRun(projectId: string, limits: { maxTokens?: number } = {}, as = userId) {
+    const [run] = await db
+      .insert(runs)
+      .values({ projectId, kind: 'edit', createdBy: as, ...limits })
+      .returning();
+    return run!.id;
+  }
+
+  /** The text of each prompt message the model saw, in order. */
+  function promptTexts(model: MockLanguageModelV4, call = 0): string[] {
+    return model.doStreamCalls[call]!.prompt.map((m) =>
+      typeof m.content === 'string'
+        ? m.content
+        : m.content.map((p) => ('text' in p ? p.text : '')).join(''),
+    );
+  }
+
+  const finishOnly = () =>
+    new MockLanguageModelV4({ doStream: [step(['finish', { summary: 'Done.' }])] });
+
+  async function setup(request: string, limits: { maxTokens?: number } = {}, as = userId) {
     const slug = `e-${randomUUID().slice(0, 8)}`;
     const [p] = await db
       .insert(projects)
@@ -112,7 +150,7 @@ describe.skipIf(!url)('edit run', () => {
       .returning();
     const projectId = p!.id;
     await db.insert(projectState).values({ projectId });
-    await db.insert(projectMembers).values({ projectId, userId });
+    await db.insert(projectMembers).values({ projectId, userId: as });
     await createVersion(db, {
       projectId,
       files: new Map([
@@ -124,14 +162,9 @@ describe.skipIf(!url)('edit run', () => {
       authorId: null,
     });
     await resetWorkspace(ctx, { projectId, slug });
-    await db
-      .insert(messages)
-      .values({ projectId, role: 'user', content: request, authorId: userId });
-    const [run] = await db
-      .insert(runs)
-      .values({ projectId, kind: 'edit', createdBy: userId, ...limits })
-      .returning();
-    return { projectId, runId: run!.id, root: path.join(env.WORKSPACES_DIR, slug) };
+    await db.insert(messages).values({ projectId, role: 'user', content: request, authorId: as });
+    const runId = await newRun(projectId, limits, as);
+    return { projectId, runId, root: path.join(env.WORKSPACES_DIR, slug) };
   }
 
   /** The workspace holds exactly the base version's files, byte for byte. */
@@ -377,5 +410,216 @@ describe.skipIf(!url)('edit run', () => {
     expect(o.payloads).toContainEqual({ type: 'error', message: o.run.error });
     expect(o.versions).toHaveLength(1);
     await expectBaseWorkspace(projectId, root);
+  });
+
+  describe('daily budget per user', () => {
+    it('refuses an over-daily-budget user before any model call and says why', async () => {
+      const over = await newUser();
+      const model = finishOnly();
+      fake.resolveModel.mockResolvedValue({ record, model });
+      const { projectId, runId, root } = await setup('Change the headline', {}, over);
+      await spend(projectId, over, (DAILY_BUDGET_USD + 0.01).toFixed(2));
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const o = await outcome(projectId, runId);
+      expect(fake.resolveModel).not.toHaveBeenCalled();
+      expect(model.doStreamCalls).toHaveLength(0);
+      expect(o.run.status).toBe('failed');
+      expect(o.run.error).toBe(
+        `Daily AI budget used up: $10.01 of $${DAILY_BUDGET_USD} today. It resets at 00:00 UTC.`,
+      );
+      expect(o.payloads).toContainEqual({ type: 'error', message: o.run.error });
+      expect(o.payloads).toContainEqual({ type: 'status', status: 'failed' });
+      expect(o.payloads.map((e) => e.type)).not.toContain('tool_call');
+      expect(o.versions).toHaveLength(1);
+      await expectBaseWorkspace(projectId, root);
+    });
+
+    it('allows a user exactly at the daily budget', async () => {
+      expect(DAILY_BUDGET_USD).toBe(10);
+      const at = await newUser();
+      fake.resolveModel.mockResolvedValue({ record, model: finishOnly() });
+      const { projectId, runId } = await setup('Hi', {}, at);
+      await spend(projectId, at, DAILY_BUDGET_USD.toFixed(2));
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      expect((await outcome(projectId, runId)).run).toMatchObject({
+        status: 'succeeded',
+        error: null,
+      });
+    });
+
+    it("does not count other users' spend", async () => {
+      const mine = await newUser();
+      const other = await newUser();
+      fake.resolveModel.mockResolvedValue({ record, model: finishOnly() });
+      const { projectId, runId } = await setup('Hi', {}, mine);
+      await spend(projectId, other, '50');
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      expect((await outcome(projectId, runId)).run).toMatchObject({
+        status: 'succeeded',
+        error: null,
+      });
+    });
+  });
+
+  describe('context', () => {
+    /** Runs a second edit in the project after a failed check and a new request on a selected element. */
+    async function secondRun(
+      projectId: string,
+      firstRunId: string,
+      request: string,
+      error: string,
+    ) {
+      await db.insert(runEvents).values({
+        runId: firstRunId,
+        seq: 1000,
+        type: 'check_result',
+        payload: { type: 'check_result', ok: false, errors: [error] },
+      });
+      await db.insert(messages).values({
+        projectId,
+        role: 'user',
+        content: request,
+        selectedElement: { file: 'src/App.tsx', component: 'Hero' },
+        authorId: userId,
+      });
+      const model = finishOnly();
+      fake.resolveModel.mockResolvedValue({ record, model });
+      await handleRun(ctx, { runId: await newRun(projectId) }, new AbortController().signal);
+      return model;
+    }
+
+    it('keeps the prompt prefix through the project summary byte-identical across two runs of one project', async () => {
+      const first = finishOnly();
+      fake.resolveModel.mockResolvedValue({ record, model: first });
+      const { projectId, runId } = await setup('Change the headline');
+      await db
+        .update(projects)
+        .set({ standingNotes: 'Always say "sale".' })
+        .where(eq(projects.id, projectId));
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const second = await secondRun(projectId, runId, 'Now the button', 'src/App.tsx:3:1 TS1005');
+
+      const [a, b] = [first.doStreamCalls[0]!.prompt, second.doStreamCalls[0]!.prompt];
+      expect(a[0]!.role).toBe('system');
+      expect(JSON.stringify(b.slice(0, 2))).toBe(JSON.stringify(a.slice(0, 2)));
+      expect(JSON.stringify(b)).not.toBe(JSON.stringify(a));
+      // The stable prefix ends in a cache breakpoint.
+      expect(a[1]!.providerOptions).toEqual({
+        anthropic: { cacheControl: { type: 'ephemeral' } },
+      });
+    });
+
+    it('orders the context: rules, catalogue, project summary, files in play, summary and turns, check errors', async () => {
+      fake.resolveModel.mockResolvedValue({ record, model: finishOnly() });
+      const { projectId, runId } = await setup('Warm up');
+      await db
+        .update(projects)
+        .set({ standingNotes: 'NOTES-MARK', chatSummary: 'SUMMARY-MARK' })
+        .where(eq(projects.id, projectId));
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const second = await secondRun(projectId, runId, 'REQUEST-MARK', 'CHECK-MARK');
+
+      const all = promptTexts(second).join('\n');
+      const order = [
+        'Make the smallest change',
+        '## Catalogue',
+        'Hero: Top of the page.',
+        '## Page Brief',
+        '## Theme tokens',
+        '--color-primary: #0a84ff',
+        '## Files',
+        '## Standing notes\nNOTES-MARK',
+        '## Selected element',
+        `<Hero headline={'Spring sale'} />`,
+        'SUMMARY-MARK',
+        'Warm up',
+        'REQUEST-MARK',
+        '## Latest check errors\nCHECK-MARK',
+      ].map((m) => all.indexOf(m));
+      expect(order).not.toContain(-1);
+      expect(order).toEqual([...order].sort((x, y) => x - y));
+    });
+  });
+
+  describe('chat summary', () => {
+    const fastText = (text: string) => ({
+      content: [{ type: 'text' as const, text }],
+      finishReason: { unified: 'stop' as const, raw: undefined },
+      usage,
+      warnings: [],
+    });
+    const models = (fast: MockLanguageModelV4) =>
+      fake.resolveModel.mockImplementation(async (_db: unknown, role: string) => ({
+        record,
+        model: role === 'fast' ? fast : finishOnly(),
+      }));
+
+    /** A project whose request has 7 later turns, so turns fall outside the last 6. */
+    async function longChat() {
+      const s = await setup('Turn 0');
+      for (let i = 1; i <= 7; i++)
+        await db.insert(messages).values({
+          projectId: s.projectId,
+          role: i % 2 ? 'user' : 'assistant',
+          content: `Turn ${i}`,
+          authorId: i % 2 ? userId : null,
+        });
+      // The run reads turns up to its creation time.
+      await db
+        .update(runs)
+        .set({ createdAt: sql`now()` })
+        .where(eq(runs.id, s.runId));
+      return s;
+    }
+
+    it('refreshes chat_summary with the fast model after a successful run', async () => {
+      const fast = new MockLanguageModelV4({ doGenerate: [fastText('Earlier: turn 0.')] });
+      models(fast);
+      const { projectId, runId } = await longChat();
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      expect((await outcome(projectId, runId)).run).toMatchObject({
+        status: 'succeeded',
+        error: null,
+      });
+      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'fast');
+      expect(JSON.stringify(fast.doGenerateCalls[0]!.prompt)).toContain('Turn 0');
+      const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
+      expect(p!.chatSummary).toBe('Earlier: turn 0.');
+    });
+
+    it('logs a failed chat_summary refresh without content and still succeeds', async () => {
+      const fast = new MockLanguageModelV4({
+        doGenerate: async () => {
+          throw new Error('provider down: Turn 0 SECRET');
+        },
+      });
+      models(fast);
+      const { projectId, runId } = await longChat();
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      expect((await outcome(projectId, runId)).run).toMatchObject({
+        status: 'succeeded',
+        error: null,
+      });
+      expect(fast.doGenerateCalls).toHaveLength(1);
+      expect(log.error).toHaveBeenCalledWith(
+        { runId, projectId, name: 'Error' },
+        'chat summary refresh failed',
+      );
+      expect(JSON.stringify(log.error.mock.calls)).not.toContain('SECRET');
+      const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
+      expect(p!.chatSummary).toBeNull();
+    });
   });
 });

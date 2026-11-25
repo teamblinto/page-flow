@@ -153,14 +153,14 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 
 ## Budgets (D8)
 
-| Limit               | Value     | Scope                                                                                                                          |
-| ------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Steps (model calls) | 12        | per run (`MAX_STEPS`; `runs.max_steps` can only lower it)                                                                      |
-| Tokens              | 400,000   | per run (`runs.max_tokens` overrides)                                                                                          |
-| Cost                | $2        | per run (`runs.max_cost_usd` overrides)                                                                                        |
-| Wall time           | 5 minutes | per run (`RUN_TIME_LIMIT_MS`)                                                                                                  |
-| Daily budget        | $10       | per user: `userSpendTodayUsd` (since 00:00 UTC, runs with `created_by` = user); a run is refused before it starts once reached |
-| Daily spend alert   | $25       | whole team: all `llm_calls` today (`alerts` job)                                                                               |
+| Limit               | Value     | Scope                                                                                                                                                                         |
+| ------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Steps (model calls) | 12        | per run (`MAX_STEPS`; `runs.max_steps` can only lower it)                                                                                                                     |
+| Tokens              | 400,000   | per run (`runs.max_tokens` overrides)                                                                                                                                         |
+| Cost                | $2        | per run (`runs.max_cost_usd` overrides)                                                                                                                                       |
+| Wall time           | 5 minutes | per run (`RUN_TIME_LIMIT_MS`)                                                                                                                                                 |
+| Daily budget        | $10       | per user (`DAILY_BUDGET_USD`): `userSpendTodayUsd` (since 00:00 UTC, runs with `created_by` = user); a run (not `generate`) is refused before it starts once spend is over it |
+| Daily spend alert   | $25       | whole team: all `llm_calls` today (`alerts` job)                                                                                                                              |
 
 ## Environment variables
 
