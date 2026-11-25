@@ -199,7 +199,7 @@ De-duplication: one message lists every problem not sent in the last hour (re-no
 | `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; sign-ins from other domains are refused                         |
 | `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                               |
 | `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                |
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while `GITHUB_APP_ID` is unset                  |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while any of the three is unset                 |
 | `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                    |
 | `OPENAI_API_KEY`                                        | worker only                   | optional; second provider (D13, `@ai-sdk/openai`, Responses API)               |
 | `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                      |
@@ -260,6 +260,12 @@ A key is checked only when its provider is resolved. Errors name the missing var
 - Project template: `infra/project-template/` (copied into the worker image at `${PROJECT_TEMPLATE_DIR}`). `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version in `package.json`, which has no `packageManager` field (D22).
 - Vite in project containers runs with `--configLoader runner` (template `dev` and `build` scripts; the worker's dev container command must pass it too): the default loader writes into `/node_modules`, which is read-only there.
 - Generate (P5, D7): `renderPage(spec, catalog)` in `apps/worker/src/generate/render.ts` is async and resolves to project-relative files: `src/App.tsx` (the page; kit components imported by catalogue `name` as named exports of `@page-flow/lp-kit`, literal props only) and `src/theme.css` (Tailwind v4 `@theme` block, `--<group>-<token>: <value>;`). The template ships `src/index.css` (`@import "tailwindcss"`, `@import "./theme.css"`, `@source` for the kit) and `src/main.tsx` imports it. The `generate` run (`runGenerate` in `apps/worker/src/jobs/generate.ts`, under the lease) uses the project's latest `approved` spec, writes template plus page through `createVersion({ source: 'generate' })`, resets the workspace, emits `version_created` and enqueues `preview-build` and `github-sync`.
+
+## GitHub App (P7)
+
+- Client: `apps/worker/src/github/client.ts`. `githubFromEnv(env)` returns the shared `GithubClient` (`{ org, request<T>(method, path, body?) }`), or `undefined` while `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` or `GITHUB_ORG` is unset. It signs an RS256 App JWT (`appJwt`, `node:crypto`; a one-line PEM with literal `
+` is accepted), looks up the App's installation on `GITHUB_ORG` and caches the installation token until a minute before it expires. A non-2xx answer throws `GithubError` (`status`, message `GitHub <METHOD> <path> -> <status> <GitHub message>`); no token or key reaches an error or a log.
+- `repo-create` (`handleRepoCreate`): a project with a `github_repos` row is a no-op. Otherwise it creates the private repo `<GITHUB_ORG>/<slug>` (`POST /orgs/{org}/repos`, `auto_init: true` so the Git Data API has a first commit to build on; no GitHub template repo, D3), inserts `github_repos` with GitHub's `owner`, `name` and `default_branch`, and enqueues `github-sync` (`singletonKey: projectId`). A 422 on create (a retry after the repo was created but not recorded) adopts the existing repo through `GET /repos/{org}/{slug}` instead of creating a second one. Failures throw and pg-boss retries; runs and previews never wait on it.
 
 ## Plan run (P4, D19)
 
