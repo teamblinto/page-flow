@@ -17,11 +17,16 @@ const required = {
 };
 for (const [k, v] of Object.entries(required)) vi.stubEnv(k, v);
 vi.stubEnv('KITS_DIR', '');
+vi.stubEnv('PROJECT_TEMPLATE_DIR', '');
 const { env, imageRepositorySchema } = await import('./env.js');
 
 describe('worker env', () => {
   it('defaults KITS_DIR', () => {
     expect(env.KITS_DIR).toBe('/opt/page-flow/kits');
+  });
+
+  it('defaults PROJECT_TEMPLATE_DIR to the worker image path', () => {
+    expect(env.PROJECT_TEMPLATE_DIR).toBe('/opt/page-flow/project-template');
   });
 
   it.each(['lp-runtime', 'ghcr.io/org/lp-runtime', 'registry:5000/lp-runtime'])(

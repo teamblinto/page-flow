@@ -7,9 +7,6 @@ import { renderPage } from '../generate/render.js';
 import { loadCatalog } from '../kit/catalog.js';
 import type { Ctx } from './run.js';
 
-/** Where the worker image copies `infra/project-template` (D3). */
-export const TEMPLATE_DIR = '/opt/page-flow/project-template';
-
 /** Template files keyed by project-relative POSIX path, with the project's exact kit version in package.json. */
 export async function readTemplate(dir: string, kitVersion: string): Promise<Map<string, string>> {
   const files = new Map<string, string>();

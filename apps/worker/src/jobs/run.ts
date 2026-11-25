@@ -19,7 +19,7 @@ import { RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
 import { runPlan } from '../agent/plan.js';
 import { env } from '../env.js';
 import { resetWorkspace } from '../workspace/materialize.js';
-import { runGenerate, TEMPLATE_DIR } from './generate.js';
+import { runGenerate } from './generate.js';
 import { resetUnderLease } from './workspace-reset.js';
 
 export type Ctx = { db: Db; boss: PgBoss; log: Logger };
@@ -93,7 +93,7 @@ export async function handleRun(
         ctx,
         run,
         kitVersion: project.kitVersion,
-        templateDir: TEMPLATE_DIR,
+        templateDir: env.PROJECT_TEMPLATE_DIR,
       });
       await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
       await emit({ type: 'version_created', versionId: version.id, number: version.number });

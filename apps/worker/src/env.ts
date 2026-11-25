@@ -28,6 +28,7 @@ const schema = z.object({
   LP_RUNTIME_IMAGE: imageRepositorySchema.default('lp-runtime'),
   INTAKE_IMAGE: z.string().regex(/^\S+$/),
   KITS_DIR: optional.pipe(z.string().default('/opt/page-flow/kits')),
+  PROJECT_TEMPLATE_DIR: optional.pipe(z.string().default('/opt/page-flow/project-template')),
   PROJECTS_NETWORK: z.string().min(1),
   MAX_DEV_CONTAINERS: z.coerce.number().int().min(1).default(2),
   GOOGLE_CHAT_WEBHOOK_URL: optional.pipe(z.url().optional()),

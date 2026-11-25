@@ -20,21 +20,16 @@ import {
 } from '@page-flow/db';
 import { JOBS, type PageSpec } from '@page-flow/shared';
 import { env } from '../env.js';
-import { readTemplate, TEMPLATE_DIR } from './generate.js';
+import { readTemplate } from './generate.js';
 import { handleRun, type Ctx } from './run.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const TEMPLATE_DIR = path.resolve(here, '../../../../infra/project-template');
 
 vi.mock('../env.js', () => ({ env: {} }));
 vi.mock('../agent/loop.js', () => ({ RUN_TIME_LIMIT_MS: 60_000, runEditAgent: vi.fn() }));
 vi.mock('../agent/intake.js', () => ({ runIntake: vi.fn() }));
 vi.mock('../agent/plan.js', () => ({ runPlan: vi.fn() }));
-vi.mock('./generate.js', async (orig) => ({
-  ...(await orig<typeof import('./generate.js')>()),
-  TEMPLATE_DIR: (await import('node:url')).fileURLToPath(
-    new URL('../../../../infra/project-template', import.meta.url),
-  ),
-}));
 
 const url = process.env.TEST_DATABASE_URL;
 const KIT = '0.0.0-fixture';
@@ -90,6 +85,7 @@ describe.skipIf(!url)('handleRun generate', () => {
     base = await mkdtemp(path.join(tmpdir(), 'pf-gen-'));
     Object.assign(env, {
       KITS_DIR: path.resolve(here, '../kit/test-kits'),
+      PROJECT_TEMPLATE_DIR: TEMPLATE_DIR,
       WORKSPACES_DIR: path.join(base, 'workspaces'),
       ASSETS_DIR: path.join(base, 'assets'),
     });
