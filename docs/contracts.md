@@ -204,6 +204,7 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 - Runtime image: `${LP_RUNTIME_IMAGE}:<kitVersion>` per supported version, kit preinstalled. The worker runs the project's `kitVersion` and, before any container starts, rejects a version that fails `kitVersionSchema` or has no valid `${KITS_DIR}/<kitVersion>/catalog.json` for that version (`runtimeImage` in `apps/worker/src/kit/catalog.ts`).
 - Project template: `infra/project-template/` (copied into the worker image). `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version in `package.json`, which has no `packageManager` field (D22).
 - Vite in project containers runs with `--configLoader runner` (template `dev` and `build` scripts; the worker's dev container command must pass it too): the default loader writes into `/node_modules`, which is read-only there.
+- Generate (P5, D7): `renderPage(spec, catalog)` in `apps/worker/src/generate/render.ts` returns project-relative files: `src/App.tsx` (the page; kit components imported by catalogue `name` as named exports of `@page-flow/lp-kit`, literal props only) and `src/theme.css` (Tailwind v4 `@theme` block, `--<group>-<token>: <value>;`). The template ships `src/index.css` (`@import "tailwindcss"`, `@import "./theme.css"`, `@source` for the kit) and `src/main.tsx` imports it.
 
 ## Plan run (P4, D19)
 
