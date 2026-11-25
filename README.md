@@ -62,11 +62,16 @@ Docker writes its own iptables rules and bypasses ufw for published ports, so th
 { "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
 ```
 
-**Weekly Docker prune (D17).** `infra/backup/docker-prune.sh`, copied by the deploy next to `backup.sh`, removes dangling images and build cache older than 7 days. It never uses `--all` and never touches volumes, because images come from `docker load` with no registry: the stack images, `${LP_RUNTIME_IMAGE}:<kitVersion>` and `${INTAKE_IMAGE}` cannot be pulled back if deleted. Crontab (`crontab -e` as the deploy user):
+**Weekly Docker prune (D17).** `infra/backup/docker-prune.sh`, copied by the deploy next to `backup.sh`, removes dangling images and build cache older than 7 days. It never uses `--all` and never touches volumes, because images come from `docker load` with no registry: the stack images, `${LP_RUNTIME_IMAGE}:<kitVersion>` and `${INTAKE_IMAGE}` cannot be pulled back if deleted. Crontab, as the deploy user (`VPS_USER`, which owns `/srv/page-flow` and is in the `docker` group). Cron logs go to a folder that user owns, since a non-root user cannot create files in `/var/log`:
+
+```sh
+mkdir -p /srv/page-flow/logs   # as the deploy user
+crontab -e
+```
 
 ```
-0 * * * * /srv/page-flow/infra/backup/backup.sh >> /var/log/page-flow-backup.log 2>&1
-0 4 * * 0 /srv/page-flow/infra/backup/docker-prune.sh >> /var/log/page-flow-prune.log 2>&1
+0 * * * * /srv/page-flow/infra/backup/backup.sh >> /srv/page-flow/logs/backup.log 2>&1
+0 4 * * 0 /srv/page-flow/infra/backup/docker-prune.sh >> /srv/page-flow/logs/prune.log 2>&1
 ```
 
 ## Layout

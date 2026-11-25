@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hourly host cron, e.g.:  0 * * * * /srv/page-flow/infra/backup/backup.sh >> /var/log/page-flow-backup.log 2>&1
+# Hourly host cron, e.g.:  0 * * * * /srv/page-flow/infra/backup/backup.sh >> /srv/page-flow/logs/backup.log 2>&1
 # Needs restic and rclone on the host; RESTIC_REPOSITORY (rclone:<gdrive-remote>:<path>) and
 # RESTIC_PASSWORD come from the platform .env. Restore drill: see docs/architecture.md (Operations).
 set -euo pipefail
