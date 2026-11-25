@@ -130,6 +130,8 @@ export function appendBriefRevision(db, { projectId, content, createdBy: string 
 // Inserts a page_specs row with status 'proposed' after re-parsing spec with pageSpecSchema. Throws, writing nothing, on an
 // invalid spec or a briefId that is not a brief of projectId.
 export function insertPageSpec(db, { projectId, briefId: string | null, spec: PageSpec }): Promise<{ id: string }>;
+// Sum of llm_calls.cost_usd since 00:00 UTC today across runs whose created_by = userId; 0 when none (D8).
+export function userSpendTodayUsd(db, userId: string): Promise<number>;
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
 // sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
 // project_state.base_version_id and dirty = false. Throws if the project does not exist or a files key is under public/assets/.
@@ -144,8 +146,21 @@ export function readVersionFiles(db, { projectId, versionId }): Promise<{ number
 
 `assets.status` is enum `asset_status` (`pending` | `ready` | `failed`, default `pending`). `assets.hash` is the raw upload's sha256 (identity and dedupe). `assets.processed_hash` and `assets.processed_mime` (nullable) describe the served bytes and are set when the status becomes `ready`; served paths and `public/assets/` manifest entries use `processed_hash`. Rows that existed before migration `0001` stay `pending`: their bytes were never re-encoded, so they are not served until processed. `runs.input` is nullable jsonb holding the kind's input (intake: `IntakeRunInput`), always re-parsed with that kind's schema.
 
+`projects.standing_notes` and `projects.chat_summary` (migration `0002`, both nullable `text`, D16): standing notes are edited by project members; the chat summary is a rolling summary of turns older than the last 6, refreshed by the `fast` model after each successful edit run. A failed refresh is logged and never fails the run.
+
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
+
+## Budgets (D8)
+
+| Limit               | Value     | Scope                                                                                                                          |
+| ------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Steps (model calls) | 12        | per run (`MAX_STEPS`; `runs.max_steps` can only lower it)                                                                      |
+| Tokens              | 400,000   | per run (`runs.max_tokens` overrides)                                                                                          |
+| Cost                | $2        | per run (`runs.max_cost_usd` overrides)                                                                                        |
+| Wall time           | 5 minutes | per run (`RUN_TIME_LIMIT_MS`)                                                                                                  |
+| Daily budget        | $10       | per user: `userSpendTodayUsd` (since 00:00 UTC, runs with `created_by` = user); a run is refused before it starts once reached |
+| Daily spend alert   | $25       | whole team: all `llm_calls` today (`alerts` job)                                                                               |
 
 ## Environment variables
 

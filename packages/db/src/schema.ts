@@ -128,6 +128,8 @@ export const projects = pgTable(
       .references(() => user.id),
     kitVersion: text('kit_version').notNull(),
     previewPublic: boolean('preview_public').notNull().default(false),
+    standingNotes: text('standing_notes'),
+    chatSummary: text('chat_summary'),
     createdAt: createdAt(),
   },
   (t) => [index('projects_owner_id_idx').on(t.ownerId)],
