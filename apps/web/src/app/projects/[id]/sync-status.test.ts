@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { syncStatus } from './sync-status';
 
 describe('syncStatus', () => {
+  it('is null when the project has no GitHub repo', () => {
+    expect(syncStatus(undefined, 0)).toBeNull();
+    expect(syncStatus(undefined, 4)).toBeNull();
+  });
+
   it('is synced when every version has a commit', () => {
     expect(syncStatus({ outOfSync: false }, 0)).toBe('synced');
   });

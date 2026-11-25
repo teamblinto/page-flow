@@ -101,7 +101,6 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
         .orderBy(desc(shareLinks.createdAt))
     : [];
 
-  // No github_repos row means GitHub is not set up for this project: show no badge.
   const [repo] = await db
     .select({
       owner: githubRepos.owner,
@@ -117,6 +116,7 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
         .from(versions)
         .where(and(eq(versions.projectId, id), isNull(versions.commitSha)))
     : [];
+  const sync = syncStatus(repo, pending?.n ?? 0);
 
   return (
     <Workspace
@@ -132,9 +132,11 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
         links: links.map((l) => ({ ...l, expiresAt: l.expiresAt.toISOString() })),
       }}
       syncBadge={
+        // `repo &&` only narrows the type: sync is non-null exactly when repo exists.
+        sync &&
         repo && (
           <SyncBadge
-            status={syncStatus(repo, pending?.n ?? 0)}
+            status={sync}
             owner={repo.owner}
             name={repo.name}
             branch={repo.defaultBranch}
