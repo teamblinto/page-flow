@@ -5,11 +5,19 @@ import { account, session, user, verification } from '@page-flow/db';
 import { getDb } from './db';
 import { env } from './env';
 
+// A full address (you@gmail.com) allows exactly that account; otherwise any address in the domain.
+export function emailAllowed(rule: string, email: string): boolean {
+  const r = rule.toLowerCase();
+  const e = email.toLowerCase();
+  return r.includes('@') ? e === r : e.endsWith(`@${r}`);
+}
+
 function createAuth() {
   const e = env();
   const secure = e.APP_URL.startsWith('https://');
-  const allowedEmail = (email: string) =>
-    email.toLowerCase().endsWith(`@${e.GOOGLE_WORKSPACE_DOMAIN.toLowerCase()}`);
+  const allowedEmail = (email: string) => emailAllowed(e.GOOGLE_WORKSPACE_DOMAIN, email);
+  // Personal Google accounts carry no `hd` claim, so it is only sent for a domain rule.
+  const hd = e.GOOGLE_WORKSPACE_DOMAIN.includes('@') ? undefined : e.GOOGLE_WORKSPACE_DOMAIN;
 
   return betterAuth({
     baseURL: e.APP_URL,
@@ -24,7 +32,7 @@ function createAuth() {
       google: {
         clientId: e.GOOGLE_CLIENT_ID,
         clientSecret: e.GOOGLE_CLIENT_SECRET,
-        hd: e.GOOGLE_WORKSPACE_DOMAIN,
+        hd,
       },
     },
     databaseHooks: {
