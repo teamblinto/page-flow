@@ -26,7 +26,8 @@ export const GET = route({ onNoSession: toSignIn }, async ({ req, user }) => {
   if (!project || !(await getProjectRole(db, project.id, user.id)))
     throw new HttpError(404, 'not_found');
 
-  const origin = `https://${host.toLowerCase()}`;
+  // Same scheme as the app: https in production, http for local dev.
+  const origin = `${new URL(env().APP_URL).protocol}//${host.toLowerCase()}`;
   const target = new URL(url.searchParams.get('path') ?? '/', origin);
   if (target.origin !== origin) throw new HttpError(400, 'bad_path');
   const exp = Math.floor(Date.now() / 1000) + 5 * 60;
