@@ -12,6 +12,7 @@ import type { Logger } from 'pino';
 import { briefs, llmCalls, messages, runs, type Db, type projects } from '@page-flow/db';
 import type { RunEvent } from '@page-flow/shared';
 import { costUsd, resolveModel, type ModelRecord } from './models.js';
+import { createReadTools } from './read-tools.js';
 import { createFileTools, resolveWorkspacePath, type ToolState } from './tools.js';
 
 export const MAX_STEPS = 12;
@@ -167,7 +168,10 @@ export async function runEditAgent(opts: {
     model,
     instructions: SYSTEM_RULES,
     prompt: await buildContext(db, run, project, root),
-    tools: createFileTools({ root, emit, state }),
+    tools: {
+      ...createFileTools({ root, emit, state }),
+      ...createReadTools({ db, projectId: project.id, kitVersion: project.kitVersion }),
+    },
     stopWhen: [isStepCount(maxSteps), hasToolCall('finish'), () => overBudget],
     abortSignal: signal,
   });
