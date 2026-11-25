@@ -1,6 +1,8 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
 export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
@@ -34,17 +36,17 @@ export const runEventSchema = z.discriminatedUnion('type', [
   // D19: `token` is '<group>.<name>', e.g. 'color.primary'; `original` is the brand colour.
   z.object({
     type: z.literal('contrast_adjusted'),
-    token: z.string(),
-    original: z.string(),
-    adjusted: z.string(),
-    ratioBefore: z.number(),
-    ratioAfter: z.number(),
+    token: z.string().min(1).max(201),
+    original: z.string().regex(HEX_COLOR_RE),
+    adjusted: z.string().regex(HEX_COLOR_RE),
+    ratioBefore: z.number().positive(),
+    ratioAfter: z.number().positive(),
   }),
   z.object({
     type: z.literal('contrast_fallback'),
-    token: z.string(),
-    original: z.string(),
-    fallback: z.string(),
+    token: z.string().min(1).max(201),
+    original: z.string().regex(HEX_COLOR_RE),
+    fallback: z.string().regex(HEX_COLOR_RE),
   }),
   z.object({ type: z.literal('error'), message: z.string() }),
   z.object({ type: z.literal('done') }),
@@ -107,7 +109,6 @@ export type ParsedDoc = z.infer<typeof parsedDocSchema>;
 
 /** D6. A new version adds a new literal plus an upgrade function; v1 is never changed. */
 export const PAGE_BRIEF_SCHEMA_VERSION = 1;
-const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const str = (max: number) => z.string().trim().min(1).max(max);
 const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).max(max).default([]);
 // Only schemes that cannot run script; no whitespace or control characters, which browsers strip to reveal one.
@@ -181,9 +182,23 @@ export type ThemeTokens = z.infer<typeof themeTokensSchema>;
 export const PAGE_SPEC_SCHEMA_VERSION = 1;
 
 /** One section: a kit component name and its props, validated later against that component's `propsSchema`. */
+export const PAGE_SPEC_MAX_PROPS_JSON = 20_000;
+const jsonLength = (v: unknown): number => {
+  try {
+    return JSON.stringify(v)?.length ?? Infinity;
+  } catch {
+    return Infinity; // cycles or BigInt cannot be stored as jsonb
+  }
+};
 export const pageSpecSectionSchema = z.strictObject({
   component: z.string().min(1).max(100),
-  props: z.unknown().refine((v) => v !== undefined, 'props is required'),
+  props: z
+    .unknown()
+    .refine((v) => v !== undefined, 'props is required')
+    .refine(
+      (v) => jsonLength(v) <= PAGE_SPEC_MAX_PROPS_JSON,
+      `props JSON over ${PAGE_SPEC_MAX_PROPS_JSON} chars`,
+    ),
 });
 export type PageSpecSection = z.infer<typeof pageSpecSectionSchema>;
 
@@ -198,7 +213,14 @@ export type SpecThemeToken = z.infer<typeof specThemeTokenSchema>;
 export const pageSpecSchema = z.strictObject({
   schemaVersion: z.literal(PAGE_SPEC_SCHEMA_VERSION),
   sections: z.array(pageSpecSectionSchema).min(1).max(30),
-  theme: z.record(z.string().min(1), z.record(z.string().min(1), specThemeTokenSchema)),
+  theme: z
+    .record(
+      z.string().min(1).max(100),
+      z
+        .record(z.string().min(1).max(100), specThemeTokenSchema)
+        .refine((g) => Object.keys(g).length <= 50, 'more than 50 tokens in a group'),
+    )
+    .refine((t) => Object.keys(t).length <= 10, 'more than 10 theme groups'),
 });
 export type PageSpec = z.infer<typeof pageSpecSchema>;
 

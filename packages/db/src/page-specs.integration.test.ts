@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PAGE_SPEC_SCHEMA_VERSION, pageSpecSchema, type PageSpec } from '@page-flow/shared';
-import { createDb, insertPageSpec, pageSpecs, projects, user } from './index.js';
+import {
+  appendBriefRevision,
+  createDb,
+  insertPageSpec,
+  pageSpecs,
+  projects,
+  user,
+} from './index.js';
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -43,5 +50,28 @@ describe.skipIf(!url)('page spec db contract', () => {
     await expect(insertPageSpec(db, { projectId, briefId: null, spec: bad })).rejects.toThrow();
     const rows = await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId));
     expect(rows).toHaveLength(1);
+  });
+
+  it("links the project's own brief and rejects another project's brief", async () => {
+    const own = await appendBriefRevision(db, { projectId, content: {}, createdBy: null });
+    const { id } = await insertPageSpec(db, { projectId, briefId: own.id, spec });
+    const [row] = await db.select().from(pageSpecs).where(eq(pageSpecs.id, id));
+    expect(row).toMatchObject({ projectId, briefId: own.id, status: 'proposed' });
+    expect(pageSpecSchema.parse(row!.plan)).toEqual(spec);
+
+    const [other] = await db
+      .insert(projects)
+      .values({ slug: `o-${userId.slice(0, 8)}`, name: 'O', ownerId: userId, kitVersion: '0.0.0' })
+      .returning();
+    const foreign = await appendBriefRevision(db, {
+      projectId: other!.id,
+      content: {},
+      createdBy: null,
+    });
+    await expect(insertPageSpec(db, { projectId, briefId: foreign.id, spec })).rejects.toThrow(
+      /not in project/,
+    );
+    const rows = await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId));
+    expect(rows).toHaveLength(2);
   });
 });

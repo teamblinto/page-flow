@@ -34,8 +34,8 @@ export const runEventSchema; // z.discriminatedUnion('type', ...)
 //   file_diff       { path: string; diff: string }
 //   check_result    { ok: boolean; errors: string[] }
 //   version_created { versionId: string; number: number }
-//   contrast_adjusted { token: string /* '<group>.<name>' */; original: string; adjusted: string; ratioBefore: number; ratioAfter: number } (D19)
-//   contrast_fallback { token: string; original: string; fallback: string /* kit default value */ }                                    (D19)
+//   contrast_adjusted { token: string /* '<group>.<name>' */; original: #rrggbb; adjusted: #rrggbb; ratioBefore: number > 0; ratioAfter: number > 0 } (D19)
+//   contrast_fallback { token: string; original: #rrggbb; fallback: #rrggbb /* kit default value */ }                                              (D19)
 //   error           { message: string }
 //   done            {}
 export type RunEvent;
@@ -80,12 +80,14 @@ export const themeTokensSchema; // type ThemeTokens = Record<group, Record<token
 
 // Page spec (P4). All strict. page_specs.plan holds it; the plan run inserts it with status 'proposed'.
 export const PAGE_SPEC_SCHEMA_VERSION = 1;
+export const PAGE_SPEC_MAX_PROPS_JSON = 20_000;
 export const pageSpecSectionSchema; // type PageSpecSection = { component: string /* 1-100, a Catalog component name */; props: unknown /* required;
-                                    //   validated by the planner against that component's propsSchema */ }
+                                    //   JSON ≤ PAGE_SPEC_MAX_PROPS_JSON chars; validated by the planner against that component's propsSchema */ }
 export const specThemeTokenSchema;  // type SpecThemeToken = { value: string /* CSS value, 1-500 */; original?: string /* #rrggbb brand colour
                                     //   mapped onto this token, kept when value was contrast-adjusted or fell back (D19) */ }
 export const pageSpecSchema;        // type PageSpec = { schemaVersion: 1; sections: PageSpecSection[] /* ordered, 1-30 */;
-                                    //   theme: Record<group, Record<token, SpecThemeToken>> /* like ThemeTokens; only tokens the plan sets,
+                                    //   theme: Record<group, Record<token, SpecThemeToken>> /* like ThemeTokens; ≤10 groups, ≤50 tokens each,
+                                    //   names 1-100 chars; only tokens the plan sets,
                                     //   names from the kit's tokens.json; the rest stay the kit's */ }
 
 export const RUN_EVENTS_CHANNEL = 'run_events';  // pg NOTIFY payload: JSON { runId, seq }
@@ -125,7 +127,8 @@ export function audit(db, { actorId, action, projectId?, data? }): Promise<void>
 // Appends a briefs row: `revision` when given, else the next free number. A writer that took the same number first
 // makes the insert throw a unique violation (23505) on briefs_project_id_revision_uq.
 export function appendBriefRevision(db, { projectId, content, createdBy: string | null, revision? }): Promise<{ id: string; revision: number }>;
-// Inserts a page_specs row with status 'proposed' after re-parsing spec with pageSpecSchema (throws on invalid, nothing written).
+// Inserts a page_specs row with status 'proposed' after re-parsing spec with pageSpecSchema. Throws, writing nothing, on an
+// invalid spec or a briefId that is not a brief of projectId.
 export function insertPageSpec(db, { projectId, briefId: string | null, spec: PageSpec }): Promise<{ id: string }>;
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
 // sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
