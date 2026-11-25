@@ -93,6 +93,7 @@ export async function handleRun(
     return;
   }
 
+  let refreshSummary = false;
   try {
     await db
       .update(runs)
@@ -157,8 +158,7 @@ export async function handleRun(
       await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
     }
     await finish('succeeded');
-    // After finish so the user is not kept waiting; it logs its own failure and never throws.
-    await refreshChatSummary({ db, log, runId, projectId: project.id });
+    refreshSummary = true;
   } catch (err) {
     // Intake, plan and generate errors can carry client material (prompt, parser output, spec); log the name only.
     const noWorkspace = run.kind === 'intake' || run.kind === 'plan';
@@ -199,6 +199,9 @@ export async function handleRun(
   } finally {
     await releaseProjectLease(db, { projectId: project.id, writer });
   }
+  // After the lease is released: it writes no workspace files, so the next edit need not wait for it.
+  // It logs its own failure and never throws.
+  if (refreshSummary) await refreshChatSummary({ db, log, runId, projectId: project.id });
 }
 
 export async function failOrphanedRuns(ctx: Ctx): Promise<void> {

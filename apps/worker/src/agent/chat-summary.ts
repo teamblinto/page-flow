@@ -5,9 +5,10 @@ import { messages, projects, type Db } from '@page-flow/db';
 import { HISTORY_TURNS, recordLlmCall } from './loop.js';
 import { resolveModel } from './models.js';
 
-// shortcut: re-reads the 6 turns just outside the window instead of tracking which turns the summary
-// already covers, so turns dropped faster than that are lost; add a watermark column if that matters.
-const NEW_TURNS = 6;
+// shortcut: re-reads up to 60 turns outside the window instead of a watermark of what the summary
+// covers; turns dropped past that while refreshes keep failing are lost. Add a watermark column
+// (e.g. projects.chat_summary_until) if projects routinely pass 60 unsummarised turns.
+const NEW_TURNS = 60;
 const SUMMARY_TIMEOUT_MS = 60_000;
 
 const INSTRUCTIONS = `You keep a rolling summary of an older conversation about editing a landing page.

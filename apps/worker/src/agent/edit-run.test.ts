@@ -7,6 +7,7 @@ import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
 import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  acquireProjectLease,
   createDb,
   createVersion,
   llmCalls,
@@ -15,6 +16,7 @@ import {
   projectState,
   projects,
   readVersionFiles,
+  releaseProjectLease,
   runEvents,
   runs,
   user,
@@ -595,6 +597,28 @@ describe.skipIf(!url)('edit run', () => {
       expect(JSON.stringify(fast.doGenerateCalls[0]!.prompt)).toContain('Turn 0');
       const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
       expect(p!.chatSummary).toBe('Earlier: turn 0.');
+    });
+
+    it('releases the lease and marks the run succeeded before the chat_summary refresh', async () => {
+      let projectId = '';
+      let runId = '';
+      const seen: { lease?: boolean; status?: string } = {};
+      const fast = new MockLanguageModelV4({
+        doGenerate: async () => {
+          // Another edit could start now: the lease is free and the run is no longer active.
+          seen.lease = await acquireProjectLease(db, { projectId, writer: 'probe', ttlMs: 60_000 });
+          await releaseProjectLease(db, { projectId, writer: 'probe' });
+          seen.status = (await outcome(projectId, runId)).run.status;
+          return fastText('Earlier: turn 0.');
+        },
+      });
+      models(fast);
+      ({ projectId, runId } = await longChat());
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      expect(fast.doGenerateCalls).toHaveLength(1);
+      expect(seen).toEqual({ lease: true, status: 'succeeded' });
     });
 
     it('logs a failed chat_summary refresh without content and still succeeds', async () => {
