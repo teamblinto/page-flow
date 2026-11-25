@@ -88,9 +88,18 @@ export function backgroundToken(kit: ThemeTokens): string | undefined {
   return BACKGROUND_TOKENS.find((t) => kit.color?.[t] !== undefined);
 }
 
+/** The kit token for text drawn on `token`: `<token>-foreground`, `<token>Foreground`, `on-<token>` or `on<Token>`. */
+export function foregroundToken(kit: ThemeTokens, token: string): string | undefined {
+  const cap = token.charAt(0).toUpperCase() + token.slice(1);
+  return [`${token}-foreground`, `${token}Foreground`, `on-${token}`, `on${cap}`].find(
+    (t) => kit.color?.[t] !== undefined,
+  );
+}
+
 /**
  * D19: maps brand colours onto kit `color` tokens and fixes contrast against the kit background.
- * Text tokens need AA.text, all others (fills, borders) AA.ui. Never throws on contrast.
+ * Text tokens need AA.text, all others (fills, borders) AA.ui; a recoloured fill's paired
+ * foreground token needs AA.text against the fill. Never throws on contrast.
  */
 export async function brandTheme(opts: {
   mappings: { token: string; color: string }[];
@@ -111,36 +120,62 @@ export async function brandTheme(opts: {
     bg = '#ffffff';
   }
   const colors: Record<string, SpecThemeToken> = {};
-  for (const { token, color } of opts.mappings) {
-    const original = parseHex(color)!;
+
+  /** Sets `token` to the nearest lightness of `color` passing `min` against `against`, else the kit default. `brand` is the mapped brand colour, if any. */
+  async function fix(token: string, color: string, against: string, min: number, brand?: string) {
     const id = `color.${token}`;
-    const min = /text|foreground|fg/i.test(token) ? thresholds.text : thresholds.ui;
-    const ratioBefore = contrastRatio(original, bg);
-    if (ratioBefore >= min) {
-      colors[token] = { value: original };
-      continue;
-    }
-    const adjusted = adjustLightness(original, bg, min);
+    const ratioBefore = contrastRatio(color, against);
+    const adjusted = adjustLightness(color, against, min);
     if (adjusted) {
-      colors[token] = { value: adjusted, original };
+      colors[token] = { value: adjusted, ...(brand && { original: brand }) };
       await emit({
         type: 'contrast_adjusted',
         token: id,
-        original,
+        original: color,
         adjusted,
         ratioBefore: round2(ratioBefore),
-        ratioAfter: round2(contrastRatio(adjusted, bg)),
+        ratioAfter: round2(contrastRatio(adjusted, against)),
       });
-      continue;
+      return;
     }
     const fallback = parseHex(kit.color?.[token] ?? '');
     if (fallback) {
-      colors[token] = { value: fallback, original };
-      await emit({ type: 'contrast_fallback', token: id, original, fallback });
+      colors[token] = { value: fallback, ...(brand && { original: brand }) };
+      await emit({ type: 'contrast_fallback', token: id, original: color, fallback });
     } else {
       // The event needs #rrggbb; leaving the token out keeps the kit default as it is.
+      delete colors[token];
       log.warn({ token: id }, 'contrast fallback: kit default is not a hex colour; kept as is');
     }
+  }
+
+  for (const { token, color } of opts.mappings) {
+    const original = parseHex(color)!;
+    const min =
+      /text|foreground|fg/i.test(token) || /^on[-A-Z]/.test(token)
+        ? thresholds.text
+        : thresholds.ui;
+    if (contrastRatio(original, bg) >= min) colors[token] = { value: original };
+    else await fix(token, original, bg, min, original);
+  }
+
+  // Text drawn on a recoloured fill must pass against that fill, not only the page.
+  for (const fill of Object.keys(colors)) {
+    const fg = foregroundToken(kit, fill);
+    if (!fg || !colors[fill]) continue;
+    const mapped = colors[fg];
+    const fgColor = mapped?.value ?? parseHex(kit.color![fg]!);
+    if (!fgColor) {
+      // shortcut: a non-hex kit foreground is not checked; upgrade together with the background shortcut.
+      log.warn(
+        { token: `color.${fg}` },
+        'kit foreground is not a hex colour; contrast not checked',
+      );
+      continue;
+    }
+    if (contrastRatio(fgColor, colors[fill]!.value) >= thresholds.text) continue;
+    const brand = mapped ? (mapped.original ?? mapped.value) : undefined;
+    await fix(fg, fgColor, colors[fill]!.value, thresholds.text, brand);
   }
   return Object.keys(colors).length ? { color: colors } : {};
 }

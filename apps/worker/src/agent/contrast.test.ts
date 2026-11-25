@@ -11,6 +11,61 @@ function setup() {
 }
 
 describe('contrast', () => {
+  it('adjusts the paired foreground when a recoloured fill breaks text contrast on it', async () => {
+    const { events, emit, log } = setup();
+    const theme = await brandTheme({
+      mappings: [{ token: 'primary', color: '#1a237e' }],
+      kit: { color: { primary: '#0a84ff', 'primary-foreground': '#111', background: '#ffffff' } },
+      emit,
+      log,
+    });
+    expect(theme.color!.primary).toEqual({ value: '#1a237e' });
+    const fg = theme.color!['primary-foreground']!;
+    expect(fg.original).toBeUndefined(); // a kit colour, not a brand one
+    expect(contrastRatio(fg.value, '#1a237e')).toBeGreaterThanOrEqual(4.5);
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: 'contrast_adjusted',
+        token: 'color.primary-foreground',
+        original: '#111111',
+        adjusted: fg.value,
+      }),
+    ]);
+  });
+
+  it('finds on<Name> foregrounds and leaves a passing one out of the theme', async () => {
+    const { events, emit, log } = setup();
+    const theme = await brandTheme({
+      mappings: [{ token: 'primary', color: '#1a237e' }],
+      kit: { color: { primary: '#0a84ff', onPrimary: '#ffffff' } },
+      emit,
+      log,
+    });
+    expect(theme).toEqual({ color: { primary: { value: '#1a237e' } } });
+    expect(events).toEqual([]);
+  });
+
+  it('falls back for a foreground that cannot pass on its fill', async () => {
+    const { events, emit, log } = setup();
+    const theme = await brandTheme({
+      mappings: [
+        { token: 'primary', color: '#767676' },
+        { token: 'on-primary', color: '#808080' },
+      ],
+      kit: { color: { primary: '#000', 'on-primary': '#abc', background: '#000000' } },
+      emit,
+      log,
+      thresholds: { text: 5, ui: 3 },
+    });
+    expect(theme.color!['on-primary']).toEqual({ value: '#aabbcc', original: '#808080' });
+    expect(events).toContainEqual({
+      type: 'contrast_fallback',
+      token: 'color.on-primary',
+      original: expect.stringMatching(/^#[0-9a-f]{6}$/),
+      fallback: '#aabbcc',
+    });
+  });
+
   it('computes WCAG ratios and normalises #rgb', () => {
     expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 5);
     expect(contrastRatio('#777777', '#ffffff')).toBeCloseTo(4.48, 2);

@@ -56,6 +56,19 @@ const outlineSchema = z.strictObject({
     .max(8),
 });
 
+// llm_calls has no error column, so a failed call is logged with unknown usage as zero tokens.
+const ZERO_USAGE: LanguageModelUsage = {
+  inputTokens: undefined,
+  inputTokenDetails: {
+    noCacheTokens: undefined,
+    cacheReadTokens: undefined,
+    cacheWriteTokens: undefined,
+  },
+  outputTokens: undefined,
+  outputTokenDetails: { textTokens: undefined, reasoningTokens: undefined },
+  totalTokens: undefined,
+};
+
 type Check<T> = { value: T } | { forModel: string[]; forStream: string[] };
 
 const pathOf = (error: string) => error.split(': ')[0];
@@ -149,6 +162,7 @@ export async function planSpec(opts: {
     const started = Date.now();
     let text: string | undefined;
     let usage: LanguageModelUsage | undefined;
+    let failed: unknown;
     try {
       const result = await generateText({
         model,
@@ -160,21 +174,21 @@ export async function planSpec(opts: {
       text = result.text;
       usage = result.totalUsage;
     } catch (err) {
-      if (signal.aborted)
-        throw new Error('run stopped: time limit reached or worker shutting down');
-      if (!NoObjectGeneratedError.isInstance(err)) {
-        // Provider errors hold the request body (the whole prompt); keep only name and status.
-        const status = APICallError.isInstance(err) ? err.statusCode : undefined;
-        opts.log.warn({ name: (err as Error).name, status }, 'plan model call failed');
-        throw new Error(`model call failed (${status ?? 'no status'})`);
-      }
-      text = err.text;
-      usage = err.usage;
+      if (NoObjectGeneratedError.isInstance(err)) {
+        text = err.text;
+        usage = err.usage;
+      } else failed = err;
     }
-    if (usage) {
-      const used = await opts.onUsage(usage, Date.now() - started);
-      tokens += used.tokens;
-      cost += used.cost;
+    // Every call is a step in llm_calls, even one that failed before the provider reported usage.
+    const used = await opts.onUsage(usage ?? ZERO_USAGE, Date.now() - started);
+    tokens += used.tokens;
+    cost += used.cost;
+    if (signal.aborted) throw new Error('run stopped: time limit reached or worker shutting down');
+    if (failed) {
+      // Provider errors hold the request body (the whole prompt); keep only name and status.
+      const status = APICallError.isInstance(failed) ? failed.statusCode : undefined;
+      opts.log.warn({ name: (failed as Error).name, status }, 'plan model call failed');
+      throw new Error(`model call failed (${status ?? 'no status'})`);
     }
     return text;
   }

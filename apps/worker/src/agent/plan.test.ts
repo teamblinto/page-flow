@@ -1,3 +1,4 @@
+import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -220,6 +221,36 @@ describe('planSpec', () => {
 
   it('caps sections so the outline, every section and all repairs fit in 12 calls', () => {
     expect(1 + MAX_SECTIONS + 3).toBe(12);
+  });
+
+  it('records a failed call with zero usage and keeps the prompt out of the log', async () => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new APICallError({
+          message: `overloaded ${SECRET}`,
+          url: 'https://api.example',
+          requestBodyValues: { prompt: SECRET },
+          statusCode: 529,
+          isRetryable: false,
+        });
+      },
+    });
+    const done = planSpec({
+      model,
+      catalog,
+      kit,
+      brief,
+      emit: async () => {},
+      log,
+      signal: new AbortController().signal,
+      budget: { maxTokens: 100_000, maxCost: 1 },
+      onUsage,
+    });
+    await expect(done).rejects.toThrow('model call failed (529)');
+    expect(onUsage).toHaveBeenCalledTimes(1);
+    const [usage] = onUsage.mock.calls[0] as unknown as [{ inputTokens?: number }];
+    expect(usage.inputTokens ?? 0).toBe(0);
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(SECRET);
   });
 
   it('stops before a call once the budget is spent', async () => {
