@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { aiModels, assets, createDb, messages, modelRoles, runs, user } from '@page-flow/db';
+import { aiModels, assets, createDb, messages, runs, user } from '@page-flow/db';
 import { route } from './api';
 import { createProject } from './projects';
 import { runBody, startRun } from './runs';
@@ -276,14 +276,15 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
       await expectRefused(await retry(pid, failedId, await pick()), 422, code, pid);
     });
 
-    it('compares a legacy run without ai_model_id against the current coder primary', async () => {
+    it('compares a legacy run without ai_model_id by its recorded runs.model', async () => {
+      const [m] = await db.select().from(aiModels).where(eq(aiModels.id, used));
       const { pid, failedId } = await failedEdit({ aiModelId: null });
-      // shortcut: model_roles is shared with other test files; a concurrent remap of coder could flake this.
       await db
-        .insert(modelRoles)
-        .values({ role: 'coder', aiModelId: used })
-        .onConflictDoUpdate({ target: modelRoles.role, set: { aiModelId: used } });
+        .update(runs)
+        .set({ model: `${m!.provider}/${m!.modelId}` })
+        .where(eq(runs.id, failedId));
       await expectRefused(await retry(pid, failedId, used), 422, 'model_same', pid);
+      expect((await retry(pid, failedId, other)).status).toBe(201);
     });
   });
 

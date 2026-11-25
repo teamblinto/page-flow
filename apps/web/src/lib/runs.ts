@@ -1,4 +1,4 @@
-import { aiModels, assets, messages, modelRoles, runs, type Db } from '@page-flow/db';
+import { aiModels, assets, messages, runs, type Db } from '@page-flow/db';
 import { intakeRunInputSchema, JOBS, type RunKind } from '@page-flow/shared';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
@@ -96,16 +96,11 @@ async function checkRetry(
 
   const [model] = await db.select().from(aiModels).where(eq(aiModels.id, aiModelId));
   if (!model?.enabled) throw new HttpError(422, 'model_unavailable');
-  // A run from before ai_model_id was recorded is taken to have used the current coder primary.
-  let used = failed.aiModelId;
-  if (!used) {
-    const [role] = await db
-      .select({ aiModelId: modelRoles.aiModelId })
-      .from(modelRoles)
-      .where(eq(modelRoles.role, 'coder'));
-    used = role?.aiModelId ?? null;
-  }
-  if (used === aiModelId) throw new HttpError(422, 'model_same');
+  // A run from before ai_model_id was recorded is compared by runs.model, which the worker writes as provider/modelId.
+  const same = failed.aiModelId
+    ? failed.aiModelId === aiModelId
+    : failed.model === `${model.provider}/${model.modelId}`;
+  if (same) throw new HttpError(422, 'model_same');
 
   const [message] = await db
     .select({ content: messages.content, selectedElement: messages.selectedElement })
