@@ -43,3 +43,22 @@ jobs:
           v=$(jq -r .current infra/kits.json)
           docker build --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
           sh infra/lp-runtime/check-template-lint.sh "lp-runtime:$v"
+
+  provider-smoke:
+    # One tool-call round trip on the second provider (D13). The script skips with exit 0 when the
+    # secret or the model variable is missing, so fork PRs pass.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @page-flow/worker... build
+      - name: OpenAI smoke test
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_SMOKE_MODEL: ${{ vars.OPENAI_SMOKE_MODEL }}
+        run: node --env-file=.env.example apps/worker/dist/smoke/provider-smoke.js

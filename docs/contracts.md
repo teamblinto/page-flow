@@ -235,6 +235,10 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 
 A key is checked only when its provider is resolved. Errors name the missing variable, never a key value. A run keeps one model: the SDK's retries (`maxRetries`) repeat the same provider and model, and nothing falls back to another provider.
 
+### Provider smoke test in CI (P9a.2)
+
+The `provider-smoke` job in `ci.yml` runs `apps/worker/dist/smoke/provider-smoke.js` (with `.env.example` filling the rest of the worker env). It builds the OpenAI model with `buildModel`, has it call one `add` tool and checks the final answer. Inputs: the `OPENAI_API_KEY` repository secret and the `OPENAI_SMOKE_MODEL` repository variable (an OpenAI model id, set by the owner; the repo has no OpenAI model seeded). Both go to that step only. When either is missing (fork PRs, or not configured yet), the script prints `provider smoke skipped` and exits 0.
+
 ## Filesystem and container conventions
 
 - Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).
