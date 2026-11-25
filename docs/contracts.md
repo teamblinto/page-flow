@@ -47,7 +47,7 @@ export const JOBS = {
   githubSync: 'github-sync',       // { projectId: string }
   repoCreate: 'repo-create',       // { projectId: string }
   alerts: 'alerts',                // cron, {}
-  workspaceReset: 'workspace-reset', // { projectId: string } — web asks the worker to rewrite the workspace from project_state.base_version_id
+  workspaceReset: 'workspace-reset', // { projectId: string } — web, or a failed run whose own reset failed or lost the lease, asks the worker to rewrite the workspace from project_state.base_version_id
   assetProcess: 'asset-process',   // { projectId: string; assetId: string } — web enqueues it after storing a raw upload
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
