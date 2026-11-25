@@ -85,8 +85,8 @@ Not verified in Phase 5: the DB integration tests (run without `TEST_DATABASE_UR
 
 Known limits (Phase 5):
 
-- The template path `/opt/page-flow/project-template` is hardcoded in `generate.ts` (`TEMPLATE_DIR`), so `generate` fails under host `pnpm dev`. A future `PROJECT_TEMPLATE_DIR` env var would need a contracts change.
-- Worker jobs do no project access check of their own; they trust the run row web created. This was already true before Phase 5.
+- The worker reads the project template from `PROJECT_TEMPLATE_DIR` (default `/opt/page-flow/project-template`, the Dockerfile path); set it to `infra/project-template` for host `pnpm dev`.
+- `handleRun` re-checks that the run creator still has role `member` before any work (denied runs fail with no workspace or version change). Jobs whose payloads carry no user (sandbox-start, preview-build, github-sync, repo-create, workspace-reset, asset-process) still do no access check of their own; review this in P10.
 
 Known follow-ups:
 
