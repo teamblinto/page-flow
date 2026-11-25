@@ -5,6 +5,7 @@ import {
   addSection,
   moveSection,
   removeSection,
+  sectionProps,
   setThemeTokens,
   updateProps,
 } from './index.js';
@@ -392,5 +393,22 @@ describe('hand-formatted input', () => {
     expect(out).toBe(
       `/* brand */\n.x{color:red}\n@theme {\n    --color-primary: #f00;\n    --radius-md: 0.5rem;\n    --color-accent: #0f0;\n}\n`,
     );
+  });
+});
+
+describe('sectionProps', () => {
+  it('reads literal props as JSON and returns null when a prop is an expression', () => {
+    expect(sectionProps(APP, { index: 0, component: 'Hero' })).toEqual({
+      headline: 'Spring sale',
+      ctaLabel: 'Shop now',
+      showBadge: true,
+    });
+    expect(sectionProps(APP, { index: 1, component: 'Features' })).toEqual({
+      columns: 3,
+      items: [{ title: 'Fast', body: 'Ships in a day' }],
+      meta: { a: null },
+    });
+    expect(sectionProps(APP, { index: 2, component: 'Faq' })).toBeNull();
+    expect(() => sectionProps(APP, { index: 0, component: 'Footer' })).toThrow(AstEditError);
   });
 });

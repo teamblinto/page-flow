@@ -206,6 +206,50 @@ function isLiteral(node: Node | null | undefined): boolean {
   return false;
 }
 
+/** The JSON value of a node `isLiteral` accepts. */
+function literalValue(node: Node | null | undefined): unknown {
+  if (node == null) return true;
+  if (n.NullLiteral.check(node)) return null;
+  if (n.StringLiteral.check(node) || n.NumericLiteral.check(node) || n.BooleanLiteral.check(node))
+    return node.value;
+  if (n.JSXExpressionContainer.check(node)) return literalValue(node.expression as Node);
+  if (n.TemplateLiteral.check(node)) return node.quasis[0]?.value.cooked ?? '';
+  if (n.UnaryExpression.check(node)) return -(literalValue(node.argument) as number);
+  if (n.ArrayExpression.check(node)) return node.elements.map((e) => literalValue(e as Node));
+  if (n.ObjectExpression.check(node)) {
+    return Object.fromEntries(
+      node.properties.map((p) => {
+        const { key, value } = p as recast.types.namedTypes.ObjectProperty;
+        return [
+          n.Identifier.check(key) ? key.name : (key as { value: string }).value,
+          literalValue(value),
+        ];
+      }),
+    );
+  }
+  throw new AstEditError('not_editable', 'value is not a literal');
+}
+
+export const sectionCount = (source: string): number => sections(parseTsx(source)).slots.length;
+
+/**
+ * The props of a section as JSON, for schema validation after an edit; null when a prop is an
+ * expression or spread, which only the type checker can judge.
+ */
+export function sectionProps(
+  source: string,
+  t: { index: number; component: string },
+): Record<string, unknown> | null {
+  const { el } = findSection(parseTsx(source), t);
+  const props: Record<string, unknown> = {};
+  for (const a of el.openingElement.attributes ?? []) {
+    if (!n.JSXAttribute.check(a) || !n.JSXIdentifier.check(a.name) || !isLiteral(a.value))
+      return null;
+    props[a.name.name] = literalValue(a.value);
+  }
+  return props;
+}
+
 function importedNames(program: Program): Set<string> {
   const names = new Set<string>();
   for (const stmt of program.body) {

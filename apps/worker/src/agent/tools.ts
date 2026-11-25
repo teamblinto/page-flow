@@ -127,7 +127,23 @@ export type ToolState = {
   changed: Map<string, string>;
   finished: boolean;
   summary: string;
+  /** edit_file/create_file writes (and structured edits no schema can check) so far. */
+  codeEdits: number;
+  /** codeEdits as of the start of the last passing run_checks. */
+  checkedEdits: number;
 };
+
+/** Writes a workspace file, records it as changed in this run and emits its diff. */
+export async function writeTracked(
+  opts: { emit: (e: RunEvent) => Promise<unknown>; state: ToolState },
+  file: { rel: string; abs: string; before: string; after: string },
+): Promise<void> {
+  const { rel, abs, before, after } = file;
+  await mkdir(path.dirname(abs), { recursive: true });
+  await writeFile(abs, after, { flag: before === '' ? 'wx' : 'w' });
+  opts.state.changed.set(rel, after);
+  await opts.emit({ type: 'file_diff', path: rel, diff: simpleDiff(rel, before, after) });
+}
 
 export function createFileTools(opts: {
   root: string;
@@ -136,12 +152,8 @@ export function createFileTools(opts: {
 }): ToolSet {
   const { root, emit, state } = opts;
 
-  const write = async (rel: string, abs: string, before: string, after: string) => {
-    await mkdir(path.dirname(abs), { recursive: true });
-    await writeFile(abs, after, { flag: before === '' ? 'wx' : 'w' });
-    state.changed.set(rel, after);
-    await emit({ type: 'file_diff', path: rel, diff: simpleDiff(rel, before, after) });
-  };
+  const write = (rel: string, abs: string, before: string, after: string) =>
+    writeTracked({ emit, state }, { rel, abs, before, after });
 
   return {
     read_file: tool({
@@ -161,6 +173,8 @@ export function createFileTools(opts: {
         'Replace one exact, unique occurrence of old_string with new_string in an existing file. Fails if old_string is missing or appears more than once.',
       inputSchema: z.object({ path: z.string(), old_string: z.string(), new_string: z.string() }),
       execute: async ({ path: p, old_string, new_string }) => {
+        // Counted before any await, so a finish in the same step already sees it.
+        state.codeEdits++;
         const { rel, abs } = await resolveWorkspacePath(root, p, { write: true });
         const before = await readFile(abs, 'utf8');
         await write(rel, abs, before, applyExactEdit(before, old_string, new_string));
@@ -171,6 +185,7 @@ export function createFileTools(opts: {
       description: `Create a new file. Only allowed under ${CUSTOM_DIR}; fails if the file exists.`,
       inputSchema: z.object({ path: z.string(), content: z.string() }),
       execute: async ({ path: p, content }) => {
+        state.codeEdits++;
         const { rel, abs } = await resolveWorkspacePath(root, p, { write: true });
         if (!rel.startsWith(CUSTOM_DIR))
           throw new Error(`new files may only be created under ${CUSTOM_DIR}`);
@@ -184,6 +199,11 @@ export function createFileTools(opts: {
         'Call once when the requested change is complete, with a one-sentence summary for the user.',
       inputSchema: z.object({ summary: z.string().min(1).max(500) }),
       execute: async ({ summary }) => {
+        if (state.codeEdits > state.checkedEdits) {
+          throw new Error(
+            'edit_file or create_file changed code: call run_checks and fix any errors before finish',
+          );
+        }
         state.finished = true;
         state.summary = summary;
         return { ok: true };
