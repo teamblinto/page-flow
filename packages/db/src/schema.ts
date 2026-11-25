@@ -50,6 +50,7 @@ export const deploymentStatus = pgEnum('deployment_status', [
   'building',
   'ready',
   'failed',
+  'pruned', // files deleted by the `prune` job (D17); the row stays as history
 ]);
 
 // Field keys must match Better Auth 1.7's drizzle adapter.
@@ -236,6 +237,12 @@ export const runs = pgTable(
     kind: runKind('kind').notNull(),
     status: runStatus('status').notNull().default('queued'),
     model: text('model'),
+    // The registry model fixed at run start (D23); never changes during the run.
+    aiModelId: uuid('ai_model_id').references((): AnyPgColumn => aiModels.id),
+    // Set on a retry (D23): the failed run this one retries.
+    retryOfRunId: uuid('retry_of_run_id').references((): AnyPgColumn => runs.id, {
+      onDelete: 'set null',
+    }),
     // Kind-specific; read back through that kind's schema (intake: intakeRunInputSchema).
     input: jsonb('input'),
     baseVersionId: uuid('base_version_id').references((): AnyPgColumn => versions.id, {
@@ -335,19 +342,24 @@ export const fileContents = pgTable(
   (t) => [primaryKey({ columns: [t.projectId, t.hash] })],
 );
 
-export const githubRepos = pgTable('github_repos', {
-  projectId: uuid('project_id')
-    .primaryKey()
-    .references(() => projects.id, { onDelete: 'cascade' }),
-  owner: text('owner').notNull(),
-  name: text('name').notNull(),
-  defaultBranch: text('default_branch').notNull().default('main'),
-  lastSyncedVersionId: uuid('last_synced_version_id').references(() => versions.id, {
-    onDelete: 'set null',
-  }),
-  outOfSync: boolean('out_of_sync').notNull().default(false),
-  createdAt: createdAt(),
-});
+export const githubRepos = pgTable(
+  'github_repos',
+  {
+    projectId: uuid('project_id')
+      .primaryKey()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    owner: text('owner').notNull(),
+    name: text('name').notNull(),
+    defaultBranch: text('default_branch').notNull().default('main'),
+    lastSyncedVersionId: uuid('last_synced_version_id').references(() => versions.id, {
+      onDelete: 'set null',
+    }),
+    outOfSync: boolean('out_of_sync').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  // The push webhook finds the project by owner/name.
+  (t) => [unique('github_repos_owner_name_uq').on(t.owner, t.name)],
+);
 
 export const deployments = pgTable(
   'deployments',
@@ -376,13 +388,18 @@ export const shareLinks = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     projectId: projectId(),
     tokenHash: text('token_hash').notNull().unique(),
+    // The version whose preview build this link keeps (D12). Null on links made before migration 0003.
+    versionId: uuid('version_id').references(() => versions.id, { onDelete: 'set null' }),
     label: text('label'),
     expiresAt: ts('expires_at').notNull(),
     revokedAt: ts('revoked_at'),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
-  (t) => [index('share_links_project_id_idx').on(t.projectId)],
+  (t) => [
+    index('share_links_project_id_idx').on(t.projectId),
+    index('share_links_version_id_idx').on(t.versionId),
+  ],
 );
 
 export const aiModels = pgTable(

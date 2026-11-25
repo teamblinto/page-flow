@@ -286,18 +286,19 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 | D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5           | decided (2026-11-25)            |
 | D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6           | decided (delegated)             |
 | D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13          | open                            |
-| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7           | open                            |
-| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9           | open                            |
-| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8           | open                            |
-| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9           | open                            |
+| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7           | decided (2026-11-25)            |
+| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9           | decided (2026-11-25)            |
+| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8           | decided (2026-11-25)            |
+| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9           | decided (2026-11-25)            |
 | D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9           | open                            |
 | D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3           | decided (2026-11-24, delegated) |
 | D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6           | decided (delegated)             |
-| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | open                            |
+| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11          | decided (2026-11-25)            |
 | D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate | open                            |
 | D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4           | decided (2026-11-25, delegated) |
 | D20 | How uploaded assets enter a version manifest                                              | Project owner (BinaryBeast007) | Before P3           | decided (2026-11-24, delegated) |
 | D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2           | decided (amended 2026-11-24)    |
+| D23 | P6.7 retry on another model: how the retry model is picked                                | Project owner (BinaryBeast007) | Before P6.7         | decided (2026-11-25)            |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 
@@ -324,5 +325,17 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 **D4 decided (2026-11-24):** web env `LP_KIT_VERSION` (exact semver, required, must equal `current` in `infra/kits.json`) is stored in `projects.kit_version` on create. `latest` is never stored; the column becomes NOT NULL with no default. `LP_RUNTIME_IMAGE` becomes the image repository without a tag (default `lp-runtime`; a value with a tag is rejected at startup), and the worker runs `${LP_RUNTIME_IMAGE}:${project.kitVersion}`. Before any container starts, the worker rejects a kit version that is not valid semver or not in `${KITS_DIR}` with a clear error. Existing dev rows holding `latest` are not backfilled; they get that error.
 
 **D22 decided (2026-11-24):** the template `package.json` has no `packageManager` field, and the `lp-runtime` image sets `PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=false` (pnpm `verify-deps-before-run=false`) as an image env var, since project containers run with `HOME=/tmp` and would not see a per-user config. Amended 2026-11-24 (P2.3): pnpm 12.18.0 rejects the originally chosen package-manager-version setting in every config source, and the remaining offline hang came from pnpm verifying the project's dependencies (the kit) before `pnpm build`; they live in `/node_modules`, not the project.
+
+**D10 decided (2026-11-25):** the MVP shows an "Out of sync" badge (from `github_repos.out_of_sync`) with written instructions for developers. There is no Import action.
+
+**D11 decided (2026-11-25):** admin-only CLI scripts in `packages/db` add, enable and disable models, map roles, and add or remove project members. Every change writes `audit_log` (`model.change`, `member.change`). There is no admin UI.
+
+**D12 decided (2026-11-25):** a preview build is kept while a share link that is neither revoked nor expired points at its version (`share_links.version_id`). There are no release tags in the MVP.
+
+**D13 decided (2026-11-25):** the second provider is OpenAI through `@ai-sdk/openai` and the Responses API. Its key is `OPENAI_API_KEY`, in the worker env only. In CI it is a GitHub Actions secret; the smoke job skips cleanly when the secret is missing.
+
+**D17 decided (2026-11-25):** one daily worker cron job, `prune` (`JOBS.prune`), deletes `run_events` and preview builds older than 30 days; the D12 rules apply to builds. A weekly host cron, next to the backup cron, prunes old Docker images and build cache.
+
+**D23 decided (2026-11-25, P6.7):** `model_roles` stays one primary model per role. A retry is `POST /api/projects/:id/runs` with `{ kind: 'edit', retryOfRunId, aiModelId }`. It is allowed only when the retried run failed and is the project's latest run, and `aiModelId` is an enabled model that is not the failed run's model. The retry reuses the original user message and starts from the base version (restore-on-failure guarantees it). The run's model is fixed at run start (`runs.ai_model_id`) and never changes during the run.
 
 The three diagrams in D1 (chat edit flow, Figma-to-code pipeline, roadmap) appear above only as placeholders; their source images are not in the repo, so they cannot be exported as text until the owner supplies them.

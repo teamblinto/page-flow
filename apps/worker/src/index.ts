@@ -35,6 +35,7 @@ const queues: Record<JobName, Omit<Queue, 'name'>> = {
     expireInSeconds: 5 * 60,
   },
   [JOBS.assetProcess]: { ...retried, expireInSeconds: 5 * 60 },
+  [JOBS.prune]: { retryLimit: 0, expireInSeconds: 10 * 60 },
 };
 
 function work<N extends JobName>(

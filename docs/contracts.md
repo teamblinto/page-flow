@@ -49,6 +49,7 @@ export const JOBS = {
   alerts: 'alerts',                // cron, {}
   workspaceReset: 'workspace-reset', // { projectId: string } — web, or a failed run whose own reset failed or lost the lease, asks the worker to rewrite the workspace from project_state.base_version_id
   assetProcess: 'asset-process',   // { projectId: string; assetId: string } — web enqueues it after storing a raw upload
+  prune: 'prune',                  // cron daily, {} — worker; deletes run_events and preview builds older than 30 days (D12, D17)
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads; // { 'run': { runId: string }; 'sandbox-start': { projectId: string }; ... } keyed by JOBS values
@@ -148,6 +149,16 @@ export function readVersionFiles(db, { projectId, versionId }): Promise<{ number
 
 `projects.standing_notes` and `projects.chat_summary` (migration `0002`, both nullable `text`, D16): standing notes are edited by project members; the chat summary is a rolling summary of turns older than the last 6, refreshed by the `fast` model after each successful edit run. A failed refresh is logged and never fails the run.
 
+Migration `0003` (the only schema change for Phases 7–11):
+
+- `runs.ai_model_id` (nullable `uuid`, FK `ai_models.id`): the registry model fixed at run start; it never changes during the run (D23). `runs.model` stays the model id string.
+- `runs.retry_of_run_id` (nullable `uuid`, FK `runs.id`, `ON DELETE SET NULL`): set on a retry run, pointing at the failed run it retries (D23).
+- `share_links.version_id` (nullable `uuid`, FK `versions.id`, `ON DELETE SET NULL`, indexed): the version whose preview build the link keeps (D12). Links created before `0003` have none and keep no build.
+- `deployment_status` gains `pruned`: the `prune` job deleted the build's files; the row stays as history.
+- `github_repos` is unique on `(owner, name)` (`github_repos_owner_name_uq`), which the push webhook relies on.
+
+`prune` job (D17): daily worker cron. It deletes `run_events` rows with `created_at` older than 30 days, and preview builds (`deployments` rows with status `ready`) older than 30 days, then sets their status to `pruned`. A build is kept while a share link that is neither revoked nor expired has `version_id` = the build's version (D12), and the build the `current` symlink points at is never deleted.
+
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
 
@@ -176,6 +187,7 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 | `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                |
 | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while `GITHUB_APP_ID` is unset                  |
 | `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                    |
+| `OPENAI_API_KEY`                                        | worker only                   | optional; second provider (D13, `@ai-sdk/openai`, Responses API)               |
 | `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                      |
 | `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                 |
 | `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers          |

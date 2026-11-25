@@ -7,13 +7,18 @@ import { RUN_EVENTS_CHANNEL } from '@page-flow/shared';
 import {
   AccessDeniedError,
   acquireProjectLease,
+  aiModels,
   appendRunEvent,
   assertProjectAccess,
   createDb,
+  createVersion,
+  deployments,
+  githubRepos,
   projectMembers,
   projects,
   releaseProjectLease,
   runs,
+  shareLinks,
   user,
   versions,
 } from './index.js';
@@ -132,5 +137,69 @@ describe.skipIf(!url)('db integration', () => {
         userId,
       ]),
     ).rejects.toMatchObject({ code: '23502', column: 'kit_version' });
+  });
+
+  it('stores the migration 0003 columns and enum value', async () => {
+    const [model] = await db
+      .insert(aiModels)
+      .values({
+        provider: 'openai',
+        modelId: `m-${randomUUID()}`,
+        inputPricePerMtok: '1',
+        outputPricePerMtok: '2',
+      })
+      .returning();
+    const [failed] = await db
+      .insert(runs)
+      .values({ projectId, kind: 'edit', status: 'failed', aiModelId: model!.id })
+      .returning();
+    const [retry] = await db
+      .insert(runs)
+      .values({
+        projectId,
+        kind: 'edit',
+        status: 'failed',
+        aiModelId: model!.id,
+        retryOfRunId: failed!.id,
+      })
+      .returning();
+    expect(retry).toMatchObject({ aiModelId: model!.id, retryOfRunId: failed!.id });
+
+    const { id: versionId } = await createVersion(db, {
+      projectId,
+      files: new Map([['src/m.ts', 'm']]),
+      source: 'ai_run',
+      summary: 'm',
+      authorId: null,
+    });
+    const [link] = await db
+      .insert(shareLinks)
+      .values({ projectId, tokenHash: randomUUID(), expiresAt: new Date(), versionId })
+      .returning();
+    expect(link!.versionId).toBe(versionId);
+
+    const [dep] = await db
+      .insert(deployments)
+      .values({ projectId, versionId, path: 'x/1', status: 'pruned' })
+      .returning();
+    expect(dep!.status).toBe('pruned');
+
+    await db.delete(runs).where(eq(runs.id, failed!.id));
+    const [after] = await db.select().from(runs).where(eq(runs.id, retry!.id));
+    expect(after!.retryOfRunId).toBeNull();
+
+    await db.insert(githubRepos).values({ projectId, owner: 'o', name: `r-${projectId}` });
+    const [p2] = await db
+      .insert(projects)
+      .values({
+        slug: `t2-${projectId.slice(0, 8)}`,
+        name: 'T2',
+        ownerId: userId,
+        kitVersion: '0.0.0',
+      })
+      .returning();
+    await expect(
+      db.insert(githubRepos).values({ projectId: p2!.id, owner: 'o', name: `r-${projectId}` }),
+    ).rejects.toMatchObject({ cause: { constraint: 'github_repos_owner_name_uq' } });
   });
 });

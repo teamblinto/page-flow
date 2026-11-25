@@ -62,6 +62,7 @@ export const JOBS = {
   alerts: 'alerts',
   workspaceReset: 'workspace-reset',
   assetProcess: 'asset-process',
+  prune: 'prune',
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 export type JobPayloads = {
@@ -73,6 +74,7 @@ export type JobPayloads = {
   alerts: Record<string, never>;
   'workspace-reset': WorkspaceResetPayload;
   'asset-process': AssetProcessPayload;
+  prune: Record<string, never>;
 };
 export const workspaceResetPayloadSchema = z.object({ projectId: z.uuid() });
 export type WorkspaceResetPayload = z.infer<typeof workspaceResetPayloadSchema>;
