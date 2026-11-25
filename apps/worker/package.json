@@ -17,6 +17,7 @@
     "@ai-sdk/anthropic": "^4.0.107",
     "dockerode": "^5.0.1",
     "pino": "^10.4.0",
+    "prettier": "^3.10.1",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"
   },

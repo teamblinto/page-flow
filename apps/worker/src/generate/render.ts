@@ -1,0 +1,87 @@
+import { format } from 'prettier';
+import { z } from 'zod';
+import { pageSpecSchema, type Catalog, type PageSpec } from '@page-flow/shared';
+
+const KIT_PACKAGE = '@page-flow/lp-kit';
+// Uppercase first letter: JSX treats a lowercase tag as an HTML element, not a component.
+const COMPONENT_RE = /^[A-Z][A-Za-z0-9_$]*$/;
+const PROP_RE = /^[A-Za-z_$][\w$-]*$/;
+const CSS_NAME_RE = /^[a-z][a-z0-9-]*$/;
+// D7: these would let a spec value close the declaration or block and inject CSS.
+const CSS_VALUE_BAD = /[;{}<\n\r]/;
+
+const prettierOptions = { singleQuote: true, printWidth: 100 } as const;
+
+const kebab = (s: string) => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+
+function cssName(raw: string, what: 'group' | 'token'): string {
+  const name = kebab(raw);
+  if (!CSS_NAME_RE.test(name)) throw new Error(`invalid theme ${what} name ${JSON.stringify(raw)}`);
+  return name;
+}
+
+/** D7: only literals, so the P13 AST editor can edit every prop and copy cannot break out of JSX. */
+function propValue(v: unknown): string {
+  // JSON.stringify is a valid JS literal for strings, numbers, booleans, null, arrays and objects.
+  return `{${JSON.stringify(v)}}`;
+}
+
+function renderApp(spec: PageSpec, catalog: Catalog): string {
+  const known = new Set(catalog.components.map((c) => c.name));
+  const used = new Set<string>();
+  const lines = spec.sections.map(({ component, props }, i) => {
+    if (!known.has(component))
+      throw new Error(`section ${i}: ${component} is not in the catalogue`);
+    if (!COMPONENT_RE.test(component) || component === 'App') {
+      throw new Error(`section ${i}: ${component} is not a usable component identifier`);
+    }
+    if (typeof props !== 'object' || props === null || Array.isArray(props)) {
+      throw new Error(`section ${i}: props must be an object`);
+    }
+    used.add(component);
+    const attrs = Object.entries(props).map(([k, v]) => {
+      if (!PROP_RE.test(k)) throw new Error(`section ${i}: invalid prop name ${JSON.stringify(k)}`);
+      return ` ${k}=${propValue(v)}`;
+    });
+    return `<${component}${attrs.join('')} />`;
+  });
+  const imports = [...used].sort();
+  return [
+    `import { ${imports.join(', ')} } from '${KIT_PACKAGE}';`,
+    '',
+    'export default function App() {',
+    `  return (<>${lines.join('\n')}</>);`,
+    '}',
+    '',
+  ].join('\n');
+}
+
+function renderTheme(theme: PageSpec['theme']): string {
+  const decls: string[] = [];
+  for (const [group, tokens] of Object.entries(theme)) {
+    const g = cssName(group, 'group');
+    for (const [token, { value }] of Object.entries(tokens)) {
+      const t = cssName(token, 'token');
+      if (CSS_VALUE_BAD.test(value)) {
+        throw new Error(`invalid theme value for ${group}.${token}: contains ; { } < or a newline`);
+      }
+      decls.push(`--${g}-${t}: ${value};`);
+    }
+  }
+  return `@theme {\n${decls.join('\n')}\n}\n`;
+}
+
+/**
+ * The generated project files (project-relative paths): the page and its Tailwind theme.
+ * Same spec and catalogue always give the same bytes (D7).
+ */
+export async function renderPage(spec: PageSpec, catalog: Catalog): Promise<Map<string, string>> {
+  const parsed = pageSpecSchema.safeParse(spec);
+  if (!parsed.success) throw new Error(`invalid page spec\n${z.prettifyError(parsed.error)}`);
+  const app = renderApp(parsed.data, catalog);
+  const theme = renderTheme(parsed.data.theme);
+  return new Map([
+    ['src/App.tsx', await format(app, { ...prettierOptions, parser: 'typescript' })],
+    ['src/theme.css', await format(theme, { ...prettierOptions, parser: 'css' })],
+  ]);
+}

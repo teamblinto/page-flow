@@ -1,0 +1,4 @@
+@import 'tailwindcss';
+@import './theme.css';
+/* lp-runtime installs the kit in /node_modules, outside the mounted /workspace (this file is /workspace/src). */
+@source '../../node_modules/@page-flow/lp-kit';

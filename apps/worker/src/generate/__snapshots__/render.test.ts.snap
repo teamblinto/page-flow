@@ -1,0 +1,30 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`renderPage > renders the fixture spec 1`] = `
+"import { Features, Footer, Hero } from '@page-flow/lp-kit';
+
+export default function App() {
+  return (
+    <>
+      <Hero headline={'Spring sale'} ctaLabel={'Shop now'} showBadge={true} />
+      <Features
+        columns={3}
+        items={[{ title: 'Fast', body: 'Ships in a day' }]}
+        meta={{ a: null }}
+      />
+      <Hero headline={'Again'} />
+      <Footer />
+    </>
+  );
+}
+"
+`;
+
+exports[`renderPage > renders the fixture spec 2`] = `
+"@theme {
+  --color-primary: #0a84ff;
+  --color-primary-foreground: #fff;
+  --radius-md: 0.5rem;
+}
+"
+`;
