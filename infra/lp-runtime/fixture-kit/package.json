@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./index.js",
     "./catalog.json": "./catalog.json",
     "./tokens.json": "./tokens.json"
   }
