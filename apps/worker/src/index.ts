@@ -5,6 +5,7 @@ import { JOBS, type JobName, type JobPayloads } from '@page-flow/shared';
 import { env } from './env.js';
 import { handleAlerts } from './jobs/alerts.js';
 import { handleAssetProcess } from './jobs/asset-process.js';
+import { drain, inflightTracker } from './jobs/drain.js';
 import { handleGithubSync } from './jobs/github-sync.js';
 import { handlePreviewBuild } from './jobs/preview-build.js';
 import { handlePrune } from './jobs/prune.js';
@@ -19,6 +20,7 @@ const { db, pool } = createDb(env.DATABASE_URL);
 const boss = new PgBoss(env.DATABASE_URL);
 boss.on('error', (err) => log.error({ err }, 'pg-boss error'));
 const ctx: Ctx = { db, boss, log };
+const inflight = inflightTracker();
 
 const retried = { retryLimit: 3, retryDelay: 10, retryBackoff: true };
 const queues: Record<JobName, Omit<Queue, 'name'>> = {
@@ -44,7 +46,7 @@ function work<N extends JobName>(
   handler: (data: JobPayloads[N], signal: AbortSignal, jobId: string) => Promise<void>,
 ) {
   return boss.work<JobPayloads[N]>(name, async ([job]) => {
-    if (job) await handler(job.data, job.signal, job.id);
+    if (job) await inflight.track(handler(job.data, job.signal, job.id));
   });
 }
 
@@ -80,7 +82,7 @@ async function shutdown(signal: string) {
   log.info({ signal }, 'draining');
   clearInterval(reaper);
   try {
-    await boss.stop({ graceful: true, timeout: 120_000 });
+    await drain(boss, inflight.active);
     await pool.end();
     process.exit(0);
   } catch (err) {

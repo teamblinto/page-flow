@@ -24,7 +24,7 @@ import { handleRun, type Ctx } from './run.js';
 const agent = vi.hoisted(() => ({
   RUN_TIME_LIMIT_MS: 60_000,
   DAILY_BUDGET_USD: 10,
-  runEditAgent: vi.fn<(opts: { root: string }) => Promise<never>>(),
+  runEditAgent: vi.fn<(opts: { root: string; signal?: AbortSignal }) => Promise<never>>(),
 }));
 
 vi.mock('../env.js', () => ({ env: {} }));
@@ -127,6 +127,32 @@ describe.skipIf(!url)('handleRun failure', () => {
       writer: null,
       status: 'failed',
       error: 'agent exploded',
+    });
+  });
+
+  it('fails cleanly and restores the workspace when shutdown aborts the run', async () => {
+    const { projectId, runId, root } = await setup();
+    const job = new AbortController();
+    agent.runEditAgent.mockImplementationOnce(async ({ root: dir, signal }) => {
+      await writeFile(path.join(dir, 'src/a.ts'), 'half-edited');
+      await new Promise((resolve) => signal!.addEventListener('abort', resolve));
+      throw signal!.reason as Error;
+    });
+
+    const done = handleRun(ctx, { runId }, job.signal);
+    await vi.waitFor(async () =>
+      expect(await readFile(path.join(root, 'src/a.ts'), 'utf8')).toBe('half-edited'),
+    );
+    // What pg-boss does to an active job when the drain timeout passes.
+    job.abort(new Error('pg-boss shut down while active'));
+    await done;
+
+    expect(await listFiles(root)).toEqual(Object.keys(files).sort());
+    expect(await readFile(path.join(root, 'src/a.ts'), 'utf8')).toBe(files['src/a.ts']);
+    expect(await state(projectId, runId)).toEqual({
+      writer: null,
+      status: 'failed',
+      error: 'pg-boss shut down while active',
     });
   });
 

@@ -80,7 +80,8 @@ services:
     build: { context: ., target: worker, secrets: [NPM_TOKEN] }
     image: page-flow/worker:latest
     mem_limit: 700m
-    stop_grace_period: 2m
+    # Two minutes of drain plus time for aborted runs to record their failure (jobs/drain.ts).
+    stop_grace_period: 150s
     environment:
       <<: *env
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
