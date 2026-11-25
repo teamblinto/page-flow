@@ -23,11 +23,8 @@ import {
 import { env } from '../env.js';
 import { parseUploads } from '../jobs/intake-parse.js';
 import type { Ctx } from '../jobs/run.js';
-import { recordLlmCall, runBudget, RUN_TIME_LIMIT_MS } from './loop.js';
+import { MAX_REPAIRS, recordLlmCall, runBudget, RUN_TIME_LIMIT_MS } from './loop.js';
 import { resolveModel } from './models.js';
-
-/** Global guardrail: at most 3 repair attempts after the first call. */
-export const MAX_REPAIRS = 3;
 
 const SYSTEM_RULES = `You turn client material for a landing page into a Page Brief.
 Rules:

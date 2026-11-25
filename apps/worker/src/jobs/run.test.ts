@@ -26,6 +26,7 @@ const agent = vi.hoisted(() => ({
 vi.mock('../env.js', () => ({ env: {} }));
 vi.mock('../agent/loop.js', () => agent);
 vi.mock('../agent/intake.js', () => ({ runIntake: vi.fn() }));
+vi.mock('../agent/plan.js', () => ({ runPlan: vi.fn() }));
 
 const url = process.env.TEST_DATABASE_URL;
 

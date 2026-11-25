@@ -15,6 +15,7 @@ import {
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
 import { runIntake } from '../agent/intake.js';
 import { RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
+import { runPlan } from '../agent/plan.js';
 import { env } from '../env.js';
 import { resetWorkspace } from '../workspace/materialize.js';
 import { resetUnderLease } from './workspace-reset.js';
@@ -77,6 +78,11 @@ export async function handleRun(
       await finish('succeeded');
       return;
     }
+    if (run.kind === 'plan') {
+      await runPlan({ ctx, run, emit, signal: jobSignal });
+      await finish('succeeded');
+      return;
+    }
     if (run.kind !== 'edit') {
       await finish('failed', `"${run.kind}" runs are not implemented in the scaffold yet`);
       return;
@@ -111,12 +117,13 @@ export async function handleRun(
     }
     await finish('succeeded');
   } catch (err) {
-    // Intake errors can carry client material (prompt, parser output); log the name only.
-    if (run.kind === 'intake')
+    // Intake and plan errors can carry client material (prompt, parser output); log the name only.
+    const noWorkspace = run.kind === 'intake' || run.kind === 'plan';
+    if (noWorkspace)
       log.error({ runId, name: err instanceof Error ? err.name : typeof err }, 'run failed');
     else log.error({ err, runId }, 'run failed');
-    // Intake writes no workspace files, so there is nothing to restore.
-    if (run.kind !== 'intake')
+    // Intake and plan write no workspace files, so there is nothing to restore.
+    if (!noWorkspace)
       await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch((e: unknown) =>
         log.error(
           { err: e, runId, projectId: project.id },

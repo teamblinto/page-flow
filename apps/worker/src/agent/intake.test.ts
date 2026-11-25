@@ -11,7 +11,7 @@ import { assets, briefs, createDb, projects, runEvents, runs, user } from '@page
 import { PAGE_BRIEF_SCHEMA_VERSION, type ParsedDoc } from '@page-flow/shared';
 import { handleRun, type Ctx } from '../jobs/run.js';
 import { env } from '../env.js';
-import { MAX_REPAIRS } from './intake.js';
+import { MAX_REPAIRS } from './loop.js';
 
 const fake = vi.hoisted(() => ({ resolveModel: vi.fn(), parseUploads: vi.fn() }));
 vi.mock('../env.js', () => ({ env: {} }));

@@ -14,7 +14,9 @@ import type { RunEvent } from '@page-flow/shared';
 import { costUsd, resolveModel, type ModelRecord } from './models.js';
 import { createFileTools, resolveWorkspacePath, type ToolState } from './tools.js';
 
-const MAX_STEPS = 12;
+export const MAX_STEPS = 12;
+/** Global guardrail: at most 3 repair attempts after the first call. */
+export const MAX_REPAIRS = 3;
 const DEFAULT_MAX_TOKENS = 400_000;
 const DEFAULT_MAX_COST_USD = 2;
 export const RUN_TIME_LIMIT_MS = 5 * 60_000;
