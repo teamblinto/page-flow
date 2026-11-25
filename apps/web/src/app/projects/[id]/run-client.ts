@@ -35,6 +35,10 @@ export function describe(e: RunEvent): string | null {
       return e.ok ? 'Checks passed' : `Checks failed: ${e.errors.join('; ')}`;
     case 'version_created':
       return `Version ${e.number} saved`;
+    case 'contrast_adjusted':
+      return `Contrast: ${e.token} ${e.original} → ${e.adjusted} (${e.ratioBefore.toFixed(2)}:1 → ${e.ratioAfter.toFixed(2)}:1)`;
+    case 'contrast_fallback':
+      return `Contrast: ${e.token} ${e.original} replaced by kit default ${e.fallback}`;
     case 'error':
       return `Error: ${e.message}`;
     default:

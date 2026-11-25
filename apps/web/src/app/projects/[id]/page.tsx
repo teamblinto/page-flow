@@ -1,10 +1,18 @@
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { eq } from 'drizzle-orm';
-import { AccessDeniedError, assertProjectAccess, projects } from '@page-flow/db';
-import { RUN_KINDS } from '@page-flow/shared';
+import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
+import {
+  AccessDeniedError,
+  assertProjectAccess,
+  pageSpecs,
+  projects,
+  runEvents,
+  runs,
+} from '@page-flow/db';
+import { RUN_KINDS, runEventSchema } from '@page-flow/shared';
 import { getSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { type ContrastEvent, isContrastEvent } from './plan-review';
 import { Workspace } from './workspace';
 
 export default async function ProjectPage({ params }: PageProps<'/projects/[id]'>) {
@@ -26,5 +34,47 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
     .where(eq(projects.id, id));
   if (!project) notFound();
 
-  return <Workspace projectId={project.id} projectName={project.name} runKinds={[...RUN_KINDS]} />;
+  const [spec] = await db
+    .select({ id: pageSpecs.id, plan: pageSpecs.plan, createdAt: pageSpecs.createdAt })
+    .from(pageSpecs)
+    .where(and(eq(pageSpecs.projectId, id), eq(pageSpecs.status, 'proposed')))
+    .orderBy(desc(pageSpecs.createdAt))
+    .limit(1);
+  let contrast: ContrastEvent[] = [];
+  if (spec) {
+    // A project runs one run at a time, so the spec comes from the last plan run started before it.
+    const [planRun] = await db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(
+        and(eq(runs.projectId, id), eq(runs.kind, 'plan'), lte(runs.createdAt, spec.createdAt)),
+      )
+      .orderBy(desc(runs.createdAt))
+      .limit(1);
+    if (planRun) {
+      const rows = await db
+        .select({ payload: runEvents.payload })
+        .from(runEvents)
+        .where(
+          and(
+            eq(runEvents.runId, planRun.id),
+            inArray(runEvents.type, ['contrast_adjusted', 'contrast_fallback']),
+          ),
+        )
+        .orderBy(asc(runEvents.seq));
+      contrast = rows.flatMap((r) => {
+        const e = runEventSchema.safeParse(r.payload);
+        return e.success && isContrastEvent(e.data) ? [e.data] : [];
+      });
+    }
+  }
+
+  return (
+    <Workspace
+      projectId={project.id}
+      projectName={project.name}
+      runKinds={[...RUN_KINDS]}
+      plan={spec ? { id: spec.id, spec: spec.plan, contrast } : null}
+    />
+  );
 }
