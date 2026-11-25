@@ -25,6 +25,50 @@ pnpm dev
 
 On push to `main`, `.github/workflows/deploy.yml` builds the images (`web`, `worker`, `preview-gateway`, `migrate`, `caddy`, and `lp-runtime:<v>` for every supported kit version in `infra/kits.json`), copies them to the VPS over SSH, runs `docker compose run --rm migrate`, then `docker compose up -d`. Nothing is built on the VPS and there is no registry. Kit versions other than the fixture are read from GitHub Packages with the `NPM_TOKEN` Actions secret, passed only as a BuildKit secret. The VPS needs `/srv/page-flow/.env` and the host folders from `.env.example`, owned by uid 1000. Backups: `infra/backup/backup.sh` from an hourly host cron (restic to Google Drive through rclone). `.github/workflows/health.yml` pings `vars.HEALTH_URL` every 10 minutes.
 
+## Host runbook
+
+One-time setup on the VPS (Ubuntu/Debian, as root). Each item is also why the stack does not quietly fill the disk or run out of memory.
+
+**Swap (2 GB).** A small buffer for memory spikes beyond the compose `mem_limit`s:
+
+```sh
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+echo 'vm.swappiness=10' > /etc/sysctl.d/99-swap.conf && sysctl --system
+```
+
+**Unattended upgrades.** Security updates install on their own:
+
+```sh
+apt-get install -y unattended-upgrades
+dpkg-reconfigure -f noninteractive unattended-upgrades   # writes /etc/apt/apt.conf.d/20auto-upgrades
+```
+
+Leave `Unattended-Upgrade::Automatic-Reboot` off; reboot by hand in a quiet hour when `/var/run/reboot-required` exists.
+
+**Firewall: only 22, 80, 443.**
+
+```sh
+ufw default deny incoming && ufw default allow outgoing
+ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp   # 443/udp is HTTP/3
+ufw enable && ufw status verbose
+```
+
+Docker writes its own iptables rules and bypasses ufw for published ports, so the real guard is `compose.yaml`: only Caddy publishes ports (80, 443). Never add `ports:` to another service.
+
+**Log rotation.** Every service in `compose.yaml` uses the `json-file` driver with `max-size: 10m` and `max-file: 3` (the `x-node`/`logging` anchor), so each container keeps at most 30 MB of logs. `infra/check-compose-secrets.mjs` (run in CI) fails if a service lacks it. Containers the worker starts (dev servers, builds, intake) use the daemon default; set the same in `/etc/docker/daemon.json` and restart Docker:
+
+```json
+{ "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "3" } }
+```
+
+**Weekly Docker prune (D17).** `infra/backup/docker-prune.sh`, copied by the deploy next to `backup.sh`, removes dangling images and build cache older than 7 days. It never uses `--all` and never touches volumes, because images come from `docker load` with no registry: the stack images, `${LP_RUNTIME_IMAGE}:<kitVersion>` and `${INTAKE_IMAGE}` cannot be pulled back if deleted. Crontab (`crontab -e` as the deploy user):
+
+```
+0 * * * * /srv/page-flow/infra/backup/backup.sh >> /var/log/page-flow-backup.log 2>&1
+0 4 * * 0 /srv/page-flow/infra/backup/docker-prune.sh >> /var/log/page-flow-prune.log 2>&1
+```
+
 ## Layout
 
 ```
@@ -37,7 +81,7 @@ infra/caddy            Caddy image with a DNS module, and the Caddyfile
 infra/lp-runtime       Image for project dev and build containers, one tag per kit version
 infra/project-template Files a new project starts from (copied into the worker image)
 infra/kits.json        Current and supported lp-kit versions
-infra/backup           Backup script
+infra/backup           Host cron scripts: hourly backup, weekly Docker prune
 compose.yaml           The whole platform
 Dockerfile             Targets: web, worker, preview-gateway, migrate
 ```

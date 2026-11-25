@@ -41,7 +41,7 @@ jobs:
           SCP="scp -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
           $SSH "$TARGET" 'mkdir -p /srv/page-flow/infra/backup'
           $SCP images.tar.gz compose.yaml "$TARGET:/srv/page-flow/"
-          $SCP infra/backup/backup.sh "$TARGET:/srv/page-flow/infra/backup/"
+          $SCP infra/backup/backup.sh infra/backup/docker-prune.sh "$TARGET:/srv/page-flow/infra/backup/"
           $SSH "$TARGET" 'set -e; cd /srv/page-flow
             gunzip -c images.tar.gz | docker load && rm images.tar.gz
             docker compose run --rm migrate
