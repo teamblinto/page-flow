@@ -97,7 +97,16 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
     await db
       .select()
       .from(messages)
-      .where(and(eq(messages.projectId, project.id), lte(messages.createdAt, run.createdAt)))
+      // Compared in SQL: a JS Date drops the microseconds, so the run's own message (same transaction) looked newer.
+      .where(
+        and(
+          eq(messages.projectId, project.id),
+          lte(
+            messages.createdAt,
+            sql`(select ${runs.createdAt} from ${runs} where ${runs.id} = ${run.id})`,
+          ),
+        ),
+      )
       .orderBy(desc(messages.createdAt))
       .limit(HISTORY_TURNS)
   ).reverse();

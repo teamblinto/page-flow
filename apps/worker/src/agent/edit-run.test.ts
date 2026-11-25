@@ -327,6 +327,21 @@ describe.skipIf(!url)('edit run', () => {
     });
   });
 
+  it('finds a request stored in the same transaction as its run (sub-millisecond timestamps)', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [step(['finish', { summary: 'Nothing to change.' }])],
+    });
+    fake.resolveModel.mockResolvedValue({ record, model });
+    const { projectId, runId } = await setup('Make it blue');
+    const at = sql`'2026-01-01 00:00:00.000500+00'::timestamptz`;
+    await db.update(runs).set({ createdAt: at }).where(eq(runs.id, runId));
+    await db.update(messages).set({ createdAt: at }).where(eq(messages.projectId, projectId));
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    expect((await outcome(projectId, runId)).run).toMatchObject({ status: 'succeeded' });
+  });
+
   it('changes the hero headline through update_props, without run_checks, as one version', async () => {
     const model = new MockLanguageModelV4({
       doStream: [
