@@ -114,11 +114,7 @@ export function PlanPanel({ projectId, plan }: { projectId: string; plan: Propos
       </div>
 
       <div aria-live="polite" className="flex flex-col gap-1">
-        {status && (
-          <p role="status" className="text-muted-foreground">
-            {status}
-          </p>
-        )}
+        {status && <p className="text-muted-foreground">{status}</p>}
         {log.length > 0 && (
           <ol className="text-muted-foreground space-y-1 text-xs">
             {log.map((line, i) => (
