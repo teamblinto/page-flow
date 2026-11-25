@@ -34,7 +34,7 @@ export const runEventSchema; // z.discriminatedUnion('type', ...)
 //   file_diff       { path: string; diff: string }
 //   check_result    { ok: boolean; errors: string[] }
 //   version_created { versionId: string; number: number }
-//   contrast_adjusted { token: string /* '<group>.<name>' */; original: #rrggbb; adjusted: #rrggbb; ratioBefore: number > 0; ratioAfter: number > 0 } (D19)
+//   contrast_adjusted { token: string /* '<group>.<name>', 1-201 */; original: #rrggbb; adjusted: #rrggbb; ratioBefore: number > 0; ratioAfter: number > 0 } (D19)
 //   contrast_fallback { token: string; original: #rrggbb; fallback: #rrggbb /* kit default value */ }                                              (D19)
 //   error           { message: string }
 //   done            {}
@@ -204,6 +204,14 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 - Runtime image: `${LP_RUNTIME_IMAGE}:<kitVersion>` per supported version, kit preinstalled. The worker runs the project's `kitVersion` and, before any container starts, rejects a version that fails `kitVersionSchema` or has no valid `${KITS_DIR}/<kitVersion>/catalog.json` for that version (`runtimeImage` in `apps/worker/src/kit/catalog.ts`).
 - Project template: `infra/project-template/` (copied into the worker image). `generate` writes it into v1 with the project's exact `@page-flow/lp-kit` version in `package.json`, which has no `packageManager` field (D22).
 - Vite in project containers runs with `--configLoader runner` (template `dev` and `build` scripts; the worker's dev container command must pass it too): the default loader writes into `/node_modules`, which is read-only there.
+
+## Plan run (P4, D19)
+
+- Started by `POST /api/projects/:id/runs` with `kind: 'plan'`. `runPlan` (`apps/worker/src/agent/plan.ts`) uses role `planner` and the project's latest brief (none or invalid → the run fails). It writes no workspace files.
+- Calls: one outline call (ordered component names from `Catalog.components`, plus at most 8 `{ token, color }` mappings of a brief brand colour onto a kit `color` token other than the background), then one call per section with that component's `propsSchema` and `exampleProps`, checked with `validateProps`. Each answer gets one repair with its errors, at most `MAX_REPAIRS = 3` per run; each answer emits `check_result`.
+- Caps: `MAX_SECTIONS = MAX_STEPS − 1 − MAX_REPAIRS` = 8 sections, so a plan fits the 12-call `MAX_STEPS` guardrail (`runs.max_steps` can only lower it). Every call is a row in `llm_calls`; a call that fails before usage is reported is recorded with zero tokens.
+- Contrast (`brandTheme` in `apps/worker/src/agent/contrast.ts`): the background is kit `color.background`, else `color.bg`, else `#ffffff`. A token whose name matches `text`, `foreground` or `fg` (any case), or starts with `on-`/`on<Upper>`, needs 4.5:1; any other token 3:1. For each set fill token, the kit's paired foreground token, the first of `<token>-foreground`, `<token>Foreground`, `on-<token>`, `on<Token>` that exists, needs 4.5:1 against the fill. Non-hex kit values are not checked (logged). The result is `theme.color` only.
+- On success the spec is saved with `insertPageSpec` (status `proposed`). Run events and logs carry error paths and component names, never brief content or provider error text.
 
 ## Preview access flow
 
