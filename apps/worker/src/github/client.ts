@@ -61,7 +61,12 @@ export function createGithubClient(cfg: GithubAppConfig): GithubClient {
     if (!res.ok) {
       let msg = '';
       try {
-        msg = String((JSON.parse(text) as { message?: unknown }).message ?? '');
+        const b = JSON.parse(text) as { message?: unknown; errors?: { message?: unknown }[] };
+        // A 422's reason (e.g. "name already exists on this account") is in errors[].message.
+        const details = (Array.isArray(b.errors) ? b.errors : [])
+          .map((e) => e?.message)
+          .filter((m) => typeof m === 'string');
+        msg = [String(b.message ?? ''), ...details].join(' ');
       } catch {
         // non-JSON error body: keep the status only
       }

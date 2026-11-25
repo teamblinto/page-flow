@@ -29,6 +29,11 @@ describe('GitHub App client', () => {
       if (u.endsWith('/app/installations/7/access_tokens'))
         return json(201, { token: 'ghs_secret', expires_at: '2100-01-01T00:00:00Z' });
       if (u.endsWith('/repos/acme/missing')) return json(404, { message: 'Not Found' });
+      if (u.endsWith('/orgs/acme/repos'))
+        return json(422, {
+          message: 'Repository creation failed.',
+          errors: [{ field: 'name', message: 'name already exists on this account' }],
+        });
       return json(200, { ok: true });
     });
     const gh = createGithubClient({ appId: '1', privateKey, org: 'acme', fetch });
@@ -46,5 +51,10 @@ describe('GitHub App client', () => {
     expect((err as GithubError).status).toBe(404);
     expect((err as GithubError).message).toBe('GitHub GET /repos/acme/missing -> 404 Not Found');
     expect((err as GithubError).message).not.toContain('ghs_secret');
+
+    const exists = await gh.request('POST', '/orgs/acme/repos', {}).catch((e: unknown) => e);
+    expect((exists as GithubError).message).toBe(
+      'GitHub POST /orgs/acme/repos -> 422 Repository creation failed. name already exists on this account',
+    );
   });
 });

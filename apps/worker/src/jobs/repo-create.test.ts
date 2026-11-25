@@ -4,23 +4,34 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDb, githubRepos, projects, user } from '@page-flow/db';
 import { GithubError, type GithubClient } from '../github/client.js';
-import { handleRepoCreate } from './repo-create.js';
+import { handleRepoCreate, repoMarker } from './repo-create.js';
 import type { Ctx } from './run.js';
 
 vi.mock('../env.js', () => ({ env: {} }));
 
 const url = process.env.TEST_DATABASE_URL;
 
-/** A fake org: POST creates a repo (422 if the name exists), GET reads one. */
+type FakeRepo = { private: boolean; description: string | null };
+
+/** A fake org: POST creates a repo (422 "already exists" if the name is taken), GET reads one. */
 function fakeGithub() {
-  const repos = new Set<string>();
+  const repos = new Map<string, FakeRepo>();
+  const repo = (name: string) => ({
+    name,
+    owner: { login: 'acme' },
+    default_branch: 'main',
+    ...repos.get(name)!,
+  });
   const request = vi.fn(async (method: string, path: string, body?: unknown) => {
-    const repo = (name: string) => ({ name, owner: { login: 'acme' }, default_branch: 'main' });
     if (method === 'POST' && path === '/orgs/acme/repos') {
-      const { name } = body as { name: string };
-      if (repos.has(name)) throw new GithubError(422, 'name already exists on this account');
-      repos.add(name);
-      return repo(name);
+      const b = body as { name: string; private: boolean; description: string };
+      if (repos.has(b.name))
+        throw new GithubError(
+          422,
+          'GitHub POST /orgs/acme/repos -> 422 Repository creation failed. name already exists on this account',
+        );
+      repos.set(b.name, { private: b.private, description: b.description });
+      return repo(b.name);
     }
     const name = path.replace('/repos/acme/', '');
     if (method === 'GET' && repos.has(name)) return repo(name);
@@ -65,6 +76,7 @@ describe.skipIf(!url)('repo-create', () => {
 
     expect(gh.request).toHaveBeenCalledWith('POST', '/orgs/acme/repos', {
       name: slug,
+      description: repoMarker(projectId),
       private: true,
       auto_init: true,
     });
@@ -87,13 +99,53 @@ describe.skipIf(!url)('repo-create', () => {
   it('adopts the repo on a retry after it was created but not recorded', async () => {
     const gh = fakeGithub();
     const { projectId, slug } = await newProject();
-    gh.repos.add(slug); // the first attempt created it on GitHub, then failed before the insert
+    // The first attempt created it on GitHub, then failed before the insert.
+    gh.repos.set(slug, { private: true, description: repoMarker(projectId) });
 
     await handleRepoCreate(ctx, { projectId }, gh.client);
 
     expect(gh.repos.size).toBe(1);
     expect(gh.request).toHaveBeenLastCalledWith('GET', `/repos/acme/${slug}`);
     expect(await rows(projectId)).toMatchObject([{ owner: 'acme', name: slug }]);
+  });
+
+  it.each([
+    ['a foreign repo', { private: true, description: 'the builder itself' }],
+    ["another project's repo", { private: true, description: repoMarker(randomUUID()) }],
+    ['a public repo with our marker', { private: false, description: null }],
+  ])('refuses to adopt %s with the same name', async (_label, existing) => {
+    const gh = fakeGithub();
+    const { projectId, slug } = await newProject();
+    gh.repos.set(slug, { ...existing, description: existing.description ?? repoMarker(projectId) });
+
+    const err = await handleRepoCreate(ctx, { projectId }, gh.client).catch((e: unknown) => e);
+    expect((err as Error).message).toBe(
+      `repo-create: acme/${slug} exists and was not created for this project`,
+    );
+    expect(await rows(projectId)).toHaveLength(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rethrows a 422 that is not "already exists"', async () => {
+    const gh = fakeGithub();
+    const { projectId } = await newProject();
+    gh.request.mockRejectedValueOnce(new GithubError(422, 'GitHub POST -> 422 Validation Failed'));
+    await expect(handleRepoCreate(ctx, { projectId }, gh.client)).rejects.toThrow(
+      'Validation Failed',
+    );
+    expect(gh.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails clearly when another project already holds owner/name', async () => {
+    const gh = fakeGithub();
+    const { projectId, slug } = await newProject();
+    const other = await newProject();
+    await db.insert(githubRepos).values({ projectId: other.projectId, owner: 'acme', name: slug });
+
+    await expect(handleRepoCreate(ctx, { projectId }, gh.client)).rejects.toThrow(
+      `repo-create: acme/${slug} is already linked to another project`,
+    );
+    expect(await rows(projectId)).toHaveLength(0);
   });
 
   it('fails without recording anything while GitHub is unreachable, then succeeds on retry', async () => {
