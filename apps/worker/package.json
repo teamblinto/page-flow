@@ -10,15 +10,17 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.107",
+    "@babel/parser": "^8.1.3",
     "@page-flow/db": "workspace:*",
     "@page-flow/shared": "workspace:*",
-    "pg-boss": "^12.39.0",
     "ai": "^7.0.181",
-    "@ai-sdk/anthropic": "^4.0.107",
     "dockerode": "^5.0.1",
+    "drizzle-orm": "^0.45.4",
+    "pg-boss": "^12.39.0",
     "pino": "^10.4.0",
     "prettier": "^3.10.1",
-    "drizzle-orm": "^0.45.4",
+    "recast": "^0.24.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
