@@ -1,3 +1,4 @@
+import { parse as babelParse } from '@babel/parser';
 import { describe, expect, it } from 'vitest';
 import {
   AstEditError,
@@ -277,6 +278,119 @@ describe('setThemeTokens', () => {
     }
     expect(await code(setThemeTokens(THEME, { tokens: { 'Bad Name': { a: '#000' } } }))).toBe(
       'invalid_args',
+    );
+  });
+});
+
+// Not Prettier output: every byte outside the edited node must survive each operation.
+const HAND = `import {Features,Footer,Hero} from "@page-flow/lp-kit"
+import {Faq} from './sections/custom/Faq'
+const   x = {a:1}  // keep me
+
+export default function App() {
+  return (
+    <>
+      <Hero headline="Spring"   ctaLabel={'Shop now'} />
+      {/* note */}
+      <Features
+          columns={3}
+      />
+      <Footer/>
+      <Faq title={x.a ? "a" : "b"}/>
+    </>
+  );
+}
+`;
+
+const HERO = `      <Hero headline="Spring"   ctaLabel={'Shop now'} />\n`;
+const NOTE = `      {/* note */}\n`;
+const FEATURES = `      <Features\n          columns={3}\n      />\n`;
+const FOOTER = `      <Footer/>\n`;
+const KIT_IMPORT = `import {Features,Footer,Hero} from "@page-flow/lp-kit"`;
+
+function expectValidTsx(out: string) {
+  expect(() =>
+    babelParse(out, { sourceType: 'module', plugins: ['jsx', 'typescript'] }),
+  ).not.toThrow();
+}
+
+describe('hand-formatted input', () => {
+  it('updateProps rewrites only the edited element', async () => {
+    const one = await updateProps(HAND, {
+      index: 0,
+      component: 'Hero',
+      set: { headline: 'Summer' },
+    });
+    expect(one).toBe(
+      HAND.replace(HERO, `      <Hero headline={'Summer'} ctaLabel={'Shop now'} />\n`),
+    );
+    expectValidTsx(one);
+    const multi = await updateProps(HAND, { index: 1, component: 'Features', set: { columns: 2 } });
+    expect(multi).toBe(HAND.replace(FEATURES, `      <Features columns={2} />\n`));
+    expectValidTsx(multi);
+    const long = 'A much longer headline that no longer fits on the line with its other props';
+    const wrapped = await updateProps(HAND, {
+      index: 0,
+      component: 'Hero',
+      set: { headline: long },
+    });
+    expect(wrapped).toBe(
+      HAND.replace(
+        HERO,
+        `      <Hero\n        headline={'${long}'}\n        ctaLabel={'Shop now'}\n      />\n`,
+      ),
+    );
+  });
+
+  it('addSection adds one element and one import specifier', async () => {
+    const out = await addSection(HAND, { index: 1, component: 'Cta', props: { label: 'Go' } });
+    expect(out).toBe(
+      HAND.replace(
+        KIT_IMPORT,
+        `import { Cta, Features, Footer, Hero } from '@page-flow/lp-kit';`,
+      ).replace(FEATURES, `      <Cta label={'Go'} />\n${FEATURES}`),
+    );
+    expectValidTsx(out);
+    const custom = await addSection(HAND, {
+      component: 'Pricing',
+      props: {},
+      from: './sections/custom/Pricing',
+    });
+    expect(custom).toBe(
+      HAND.replace(
+        `'./sections/custom/Faq'\n`,
+        `'./sections/custom/Faq'\nimport { Pricing } from './sections/custom/Pricing';\n`,
+      ).replace(`"b"}/>\n`, `"b"}/>\n      <Pricing />\n`),
+    );
+    expectValidTsx(custom);
+  });
+
+  it('removeSection removes one element and one import specifier', async () => {
+    const out = await removeSection(HAND, { index: 2, component: 'Footer' });
+    expect(out).toBe(
+      HAND.replace(KIT_IMPORT, `import { Features, Hero } from '@page-flow/lp-kit';`).replace(
+        FOOTER,
+        '',
+      ),
+    );
+    expectValidTsx(out);
+  });
+
+  it('moveSection moves elements through the existing slots and nothing else', async () => {
+    const out = await moveSection(HAND, { index: 2, component: 'Footer', to: 0 });
+    expect(out).toBe(
+      HAND.replace(HERO + NOTE + FEATURES + FOOTER, FOOTER + NOTE + HERO + FEATURES),
+    );
+    expectValidTsx(out);
+  });
+
+  it('setThemeTokens touches only the declarations it sets', async () => {
+    const css = `/* brand */\n.x{color:red}\n@theme {\n    --color-primary:#0a84ff;\n    --radius-md: 0.5rem;\n}\n`;
+    const out = await setThemeTokens(css, {
+      tokens: { color: { primary: '#f00', accent: '#0f0' } },
+    });
+    expect(out).toBe(
+      `/* brand */\n.x{color:red}\n@theme {\n    --color-primary: #f00;\n    --radius-md: 0.5rem;\n    --color-accent: #0f0;\n}\n`,
     );
   });
 });

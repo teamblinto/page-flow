@@ -1,4 +1,4 @@
-import { parse as babelParse } from '@babel/parser';
+import { parse as babelParse, type ParserOptions } from '@babel/parser';
 import { format } from 'prettier';
 import * as recast from 'recast';
 import { z } from 'zod';
@@ -11,7 +11,7 @@ import { z } from 'zod';
  */
 
 export type AstEditErrorCode =
-  'invalid_args' | 'target_not_found' | 'not_editable' | 'unsupported_shape';
+  'invalid_args' | 'target_not_found' | 'not_editable' | 'unsupported_shape' | 'invalid_output';
 
 export class AstEditError extends Error {
   constructor(
@@ -100,12 +100,12 @@ function parseArgs<T extends z.ZodType>(schema: T, args: unknown): z.output<T> {
 const n = recast.types.namedTypes;
 type Node = recast.types.namedTypes.Node;
 type JSXElement = recast.types.namedTypes.JSXElement;
+type ImportDeclaration = recast.types.namedTypes.ImportDeclaration;
 type Program = recast.types.namedTypes.Program;
+type Statement = Program['body'][number];
 
-const parser = {
-  parse: (source: string) =>
-    babelParse(source, { sourceType: 'module', plugins: ['jsx', 'typescript'], tokens: true }),
-};
+const babelOptions: ParserOptions = { sourceType: 'module', plugins: ['jsx', 'typescript'] };
+const parser = { parse: (source: string) => babelParse(source, { ...babelOptions, tokens: true }) };
 
 function parseTsx(source: string): Program {
   try {
@@ -115,13 +115,6 @@ function parseTsx(source: string): Program {
   }
 }
 
-// Whole-file Prettier is a no-op outside the edit because every page file is already Prettier
-// output with these options (D7); recast keeps the untouched source text for it to work from.
-// shortcut: a hand-formatted region elsewhere in the file gets reformatted, upgrade to formatting only the edited range if users hand-format files.
-const formatTsx = (code: string) => format(code, { ...prettierOptions, parser: 'typescript' });
-const recastPrint = (program: Program) => recast.print(program, { lineTerminator: '\n' }).code;
-const printTsx = (program: Program) => formatTsx(recastPrint(program));
-
 /** The fragment `App` returns and its section slots (indexes into `children`). */
 function sections(program: Program) {
   for (const stmt of program.body) {
@@ -130,10 +123,11 @@ function sections(program: Program) {
     if (!n.FunctionDeclaration.check(fn)) break;
     for (const s of fn.body.body) {
       if (n.ReturnStatement.check(s) && n.JSXFragment.check(s.argument)) {
-        const children = s.argument.children ?? [];
-        s.argument.children = children;
+        const fragment = s.argument;
+        const children = fragment.children ?? [];
+        fragment.children = children;
         const slots = children.flatMap((c, i) => (n.JSXElement.check(c) ? [i] : []));
-        return { children, slots };
+        return { fragment, children, slots };
       }
     }
   }
@@ -161,11 +155,22 @@ function findSection(program: Program, t: { index: number; component: string }) 
   return { ...s, slot: slot!, el };
 }
 
+function snippet(code: string): Statement {
+  let stmt: Statement | undefined;
+  try {
+    stmt = parseTsx(code).body[0];
+  } catch {
+    stmt = undefined;
+  }
+  if (!stmt) throw new AstEditError('invalid_output', 'generated snippet does not parse');
+  return stmt;
+}
+
 /** A node from a fresh snippet, so recast prints it from that snippet's text. */
-function snippetElement(source: string): JSXElement {
-  const stmt = parseTsx(source).body[0];
+function snippetElement(code: string): JSXElement {
+  const stmt = snippet(code);
   if (!n.ExpressionStatement.check(stmt) || !n.JSXElement.check(stmt.expression)) {
-    throw new Error('snippet is not a JSX element');
+    throw new AstEditError('invalid_output', 'generated snippet is not a JSX element');
   }
   return stmt.expression;
 }
@@ -212,11 +217,14 @@ function importedNames(program: Program): Set<string> {
   return names;
 }
 
-/** Adds `name` to an existing import from `from`; false when a new declaration is needed. */
-function addImport(program: Program, name: string, from: string): boolean {
+/**
+ * Adds `name` to an existing import from `from` and returns that import; `true` when the name is
+ * already imported, `false` when a new declaration is needed.
+ */
+function addImport(program: Program, name: string, from: string): ImportDeclaration | boolean {
   if (importedNames(program).has(name)) return true;
   const decl = program.body.find(
-    (s): s is recast.types.namedTypes.ImportDeclaration =>
+    (s): s is ImportDeclaration =>
       n.ImportDeclaration.check(s) && s.source.value === from && s.importKind !== 'type',
   );
   if (!decl) return false;
@@ -231,22 +239,11 @@ function addImport(program: Program, name: string, from: string): boolean {
     recast.types.builders.importSpecifier(recast.types.builders.identifier(name)),
   );
   decl.specifiers = specs;
-  return true;
+  return decl;
 }
 
-// Inserted as text: recast surrounds a new statement with blank lines, which Prettier keeps.
-function insertImportText(code: string, name: string, from: string): string {
-  const body = babelParse(code, { sourceType: 'module', plugins: ['jsx', 'typescript'] }).program
-    .body;
-  const last = body.findLast((s) => s.type === 'ImportDeclaration');
-  const line = `import { ${name} } from '${from}';`;
-  return last?.end != null
-    ? `${code.slice(0, last.end)}\n${line}${code.slice(last.end)}`
-    : `${line}\n\n${code}`;
-}
-
-/** Drops the import of a component no longer rendered anywhere in the file. */
-function pruneImport(program: Program, name: string): void {
+/** Drops the import of a component no longer rendered anywhere; returns the import it shortened. */
+function pruneImport(program: Program, name: string): ImportDeclaration | undefined {
   let used = false;
   recast.visit(program, {
     visitJSXIdentifier(path) {
@@ -254,23 +251,87 @@ function pruneImport(program: Program, name: string): void {
       return false;
     },
   });
-  if (used) return;
+  if (used) return undefined;
+  let changed: ImportDeclaration | undefined;
   program.body = program.body.filter((stmt) => {
     if (!n.ImportDeclaration.check(stmt) || !stmt.specifiers?.length) return true;
     const before = stmt.specifiers.length;
     stmt.specifiers = stmt.specifiers.filter(
       (s) => !(n.ImportSpecifier.check(s) && s.local?.name === name),
     );
-    return stmt.specifiers.length > 0 || stmt.specifiers.length === before;
+    if (stmt.specifiers.length === before) return true;
+    if (stmt.specifiers.length === 0) return false;
+    changed = stmt;
+    return true;
   });
+  return changed;
 }
 
+// Inserted as text: recast surrounds a new statement with blank lines.
+function insertImportText(code: string, name: string, from: string): string {
+  const last = babelParse(code, babelOptions).program.body.findLast(
+    (s) => s.type === 'ImportDeclaration',
+  );
+  const line = `import { ${name} } from '${from}';`;
+  return last?.end != null
+    ? `${code.slice(0, last.end)}\n${line}${code.slice(last.end)}`
+    : `${line}\n\n${code}`;
+}
+
+/**
+ * Prettier formats only the new or edited node; recast then reprints the file from the original
+ * text everywhere else, so hand formatting outside the edit survives byte for byte.
+ */
+async function formatSnippet(code: string, column: number): Promise<string> {
+  try {
+    const out = await format(`${code};`, {
+      ...prettierOptions,
+      parser: 'typescript',
+      printWidth: Math.max(40, prettierOptions.printWidth - column),
+    });
+    return out.replace(/;\n$/, '');
+  } catch (e) {
+    throw new AstEditError(
+      'invalid_output',
+      `edited node does not format: ${(e as Error).message}`,
+    );
+  }
+}
+
+async function formattedElement(el: JSXElement, column: number): Promise<JSXElement> {
+  return snippetElement(await formatSnippet(recast.print(el).code, column));
+}
+
+async function reformatImport(program: Program, decl: ImportDeclaration): Promise<void> {
+  const code = await formatSnippet(recast.print(decl).code.replace(/;$/, ''), 0);
+  program.body[program.body.indexOf(decl)] = snippet(`${code};`);
+}
+
+/** Prints the edited file; the parse check is what guarantees no edit outputs broken code. */
+function finish(
+  source: string,
+  program: Program,
+  after: (code: string) => string = (c) => c,
+): string {
+  let code = after(recast.print(program, { lineTerminator: '\n' }).code);
+  // recast drops the file's final newline when it reprints the program.
+  if (source.endsWith('\n') && !code.endsWith('\n')) code += '\n';
+  try {
+    babelParse(code, babelOptions);
+  } catch (e) {
+    throw new AstEditError('invalid_output', `edit produced invalid code: ${(e as Error).message}`);
+  }
+  return code;
+}
+
+const column = (node: Node | undefined) => node?.loc?.start.column ?? 0;
 const isBlankText = (c: unknown) => n.JSXText.check(c) && c.value.trim() === '';
+const text = (value: string) => recast.types.builders.jsxText(value);
 
 export async function addSection(source: string, args: AddSectionArgs): Promise<string> {
   const a = parseArgs(addSectionArgs, args);
   const program = parseTsx(source);
-  const { children, slots } = sections(program);
+  const { fragment, children, slots } = sections(program);
   const at = a.index ?? slots.length;
   if (at > slots.length) {
     throw new AstEditError(
@@ -278,28 +339,34 @@ export async function addSection(source: string, args: AddSectionArgs): Promise<
       `index ${at} is past the end (the page has ${slots.length} sections)`,
     );
   }
-  const el = snippetElement(`<${a.component}${attrsSource(a.props)} />`);
-  // Before the section now at `at`, else after the last one; the newline text keeps one per line.
-  const pos = at < slots.length ? slots[at]! : slots.length ? slots[slots.length - 1]! + 1 : 0;
-  children.splice(pos, 0, ...(at < slots.length ? [el, text('\n')] : [text('\n'), el]));
-  if (addImport(program, a.component, a.from)) return printTsx(program);
-  return formatTsx(insertImportText(recastPrint(program), a.component, a.from));
+  const ref = slots.length ? children[slots[Math.min(at, slots.length - 1)]!] : undefined;
+  const col = ref ? column(ref) : column(fragment) + 2;
+  const el = await formattedElement(
+    snippetElement(`<${a.component}${attrsSource(a.props)} />`),
+    col,
+  );
+  const nl = text(`\n${' '.repeat(col)}`);
+  // Before the section now at `at`, else after the last one, one section per line.
+  if (at < slots.length) children.splice(slots[at]!, 0, el, nl);
+  else children.splice(slots.length ? slots[slots.length - 1]! + 1 : 0, 0, nl, el);
+  const imported = addImport(program, a.component, a.from);
+  if (typeof imported !== 'boolean') await reformatImport(program, imported);
+  return finish(source, program, (code) =>
+    imported === false ? insertImportText(code, a.component, a.from) : code,
+  );
 }
-
-const text = (value: string) => recast.types.builders.jsxText(value);
 
 export async function updateProps(source: string, args: UpdatePropsArgs): Promise<string> {
   const a = parseArgs(updatePropsArgs, args);
   const program = parseTsx(source);
-  const { el } = findSection(program, a);
+  const { children, slot, el } = findSection(program, a);
   const attrs = el.openingElement.attributes ?? [];
   if (attrs.some((x) => n.JSXSpreadAttribute.check(x))) {
     throw new AstEditError('not_editable', `<${a.component}> spreads props from an expression`);
   }
   const named = attrs.filter((x) => n.JSXAttribute.check(x));
-  const find = (k: string) => named.findIndex((x) => x.name.name === k);
   const editable = (k: string) => {
-    const i = find(k);
+    const i = named.findIndex((x) => x.name.name === k);
     if (i !== -1 && !isLiteral(named[i]!.value)) {
       throw new AstEditError('not_editable', `prop ${k} of <${a.component}> is an expression`);
     }
@@ -317,8 +384,8 @@ export async function updateProps(source: string, args: UpdatePropsArgs): Promis
     else named[i] = fresh[j] as (typeof named)[number];
   });
   el.openingElement.attributes = named;
-  // A self-closing tag's attributes changing is all recast needs to reprint just this element.
-  return printTsx(program);
+  children[slot] = await formattedElement(el, column(el));
+  return finish(source, program);
 }
 
 export async function removeSection(source: string, args: RemoveSectionArgs): Promise<string> {
@@ -327,8 +394,9 @@ export async function removeSection(source: string, args: RemoveSectionArgs): Pr
   const { children, slot } = findSection(program, a);
   const from = slot > 0 && isBlankText(children[slot - 1]) ? slot - 1 : slot;
   children.splice(from, slot - from + 1);
-  pruneImport(program, a.component);
-  return printTsx(program);
+  const shortened = pruneImport(program, a.component);
+  if (shortened) await reformatImport(program, shortened);
+  return finish(source, program);
 }
 
 export async function moveSection(source: string, args: MoveSectionArgs): Promise<string> {
@@ -346,7 +414,7 @@ export async function moveSection(source: string, args: MoveSectionArgs): Promis
   els.splice(a.index, 1);
   els.splice(a.to, 0, el);
   slots.forEach((i, j) => (children[i] = els[j]!));
-  return printTsx(program);
+  return finish(source, program);
 }
 
 const THEME_RE = /@theme\s*\{/;
@@ -354,12 +422,16 @@ const THEME_RE = /@theme\s*\{/;
 export async function setThemeTokens(source: string, args: SetThemeTokensArgs): Promise<string> {
   const a = parseArgs(setThemeTokensArgs, args);
   const decls = Object.entries(a.tokens).flatMap(([g, tokens]) =>
-    Object.entries(tokens).map(([t, value]) => [`--${g}-${t}`, value] as const),
+    Object.entries(tokens).map(([t, value]) => ({
+      key: `--${g}-${t}`,
+      decl: `--${g}-${t}: ${value};`,
+    })),
   );
   const open = THEME_RE.exec(source);
   let out: string;
   if (!open) {
-    out = `${source}\n@theme {\n${decls.map(([k, v]) => `${k}: ${v};`).join('\n')}\n}\n`;
+    const sep = source === '' ? '' : source.endsWith('\n') ? '\n' : '\n\n';
+    out = `${source}${sep}@theme {\n${decls.map((d) => `  ${d.decl}`).join('\n')}\n}\n`;
   } else {
     // shortcut: brace matching ignores braces inside CSS comments and strings, upgrade to a CSS parser if theme files start carrying them.
     const start = open.index + open[0].length;
@@ -371,19 +443,27 @@ export async function setThemeTokens(source: string, args: SetThemeTokensArgs): 
     }
     if (depth !== 0) throw new AstEditError('unsupported_shape', 'unclosed @theme block');
     let body = source.slice(start, end - 1);
+    const indent = /\n([ \t]+)--/.exec(body)?.[1] ?? '  ';
     const added: string[] = [];
-    for (const [k, v] of decls) {
-      const re = new RegExp(`(^|[;{\\s])(${k}\\s*:)[^;}]*`);
-      if (re.test(body))
-        body = body.replace(re, (_m, pre: string, key: string) => `${pre}${key} ${v}`);
-      else added.push(`${k}: ${v};`);
+    for (const { key, decl } of decls) {
+      const re = new RegExp(`(^|[;{\\s])${key}\\s*:[^;}]*;?`);
+      if (re.test(body)) body = body.replace(re, (_m, pre: string) => `${pre}${decl}`);
+      else added.push(`${indent}${decl}`);
     }
-    if (added.length) body = `${body.replace(/\s*$/, '')}\n${added.join('\n')}\n`;
+    // New declarations go after the last one, before the whitespace that precedes `}`.
+    if (added.length) {
+      const tail = /\s*$/.exec(body)![0];
+      body = `${body.slice(0, body.length - tail.length)}\n${added.join('\n')}${tail || '\n'}`;
+    }
     out = source.slice(0, start) + body + source.slice(end - 1);
   }
   try {
-    return await format(out, { ...prettierOptions, parser: 'css' });
+    await format(out, { parser: 'css' }); // parse check only; the formatted result is not used
   } catch (e) {
-    throw new AstEditError('unsupported_shape', `theme does not parse: ${(e as Error).message}`);
+    throw new AstEditError(
+      'invalid_output',
+      `theme edit produced invalid CSS: ${(e as Error).message}`,
+    );
   }
+  return out;
 }
