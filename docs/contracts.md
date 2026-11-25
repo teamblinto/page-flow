@@ -222,6 +222,19 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 
 `NPM_TOKEN` is not runtime env: it is a BuildKit secret (`deploy.yml`, compose `secrets`) used only to fetch non-fixture kit versions from GitHub Packages when building the worker and `lp-runtime` images.
 
+## Model providers (P9a.1)
+
+`apps/worker/src/agent/models.ts`: `resolveModel(db, role, aiModelId?)` returns `{ record, model }` for the model mapped to `role` in `model_roles`, or for the `ai_models` row `aiModelId` when given (a D23 retry). The row must be enabled. `buildModel({ provider, modelId }, role)` builds the SDK model without the database.
+
+| `ai_models.provider` | Package             | Key (worker env)    | Notes                                                                             |
+| -------------------- | ------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| `anthropic`          | `@ai-sdk/anthropic` | `ANTHROPIC_API_KEY` |                                                                                   |
+| `openai`             | `@ai-sdk/openai`    | `OPENAI_API_KEY`    | Responses API (D13)                                                               |
+| `deepseek`           | none yet            |                     | no package installed: refused for `vision` (no image input), otherwise as unknown |
+| anything else        |                     |                     | refused with `unknown provider: <provider>`                                       |
+
+A key is checked only when its provider is resolved. Errors name the missing variable, never a key value. A run keeps one model: the SDK's retries (`maxRetries`) repeat the same provider and model, and nothing falls back to another provider.
+
 ## Filesystem and container conventions
 
 - Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).

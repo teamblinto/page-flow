@@ -19,6 +19,7 @@ const schema = z.object({
   APP_URL: z.url(),
   ROOT_DOMAIN: z.string().min(1),
   ANTHROPIC_API_KEY: optional,
+  OPENAI_API_KEY: optional,
   DOCKER_HOST: z.string().min(1),
   WORKSPACES_DIR: z.string().min(1),
   WORKSPACES_HOST_DIR: z.string().min(1),
