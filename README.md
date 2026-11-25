@@ -25,6 +25,20 @@ pnpm dev
 
 On push to `main`, `.github/workflows/deploy.yml` builds the images (`web`, `worker`, `preview-gateway`, `migrate`, `caddy`, and `lp-runtime:<v>` for every supported kit version in `infra/kits.json`), copies them to the VPS over SSH, runs `docker compose run --rm migrate`, then `docker compose up -d`. Nothing is built on the VPS and there is no registry. Kit versions other than the fixture are read from GitHub Packages with the `NPM_TOKEN` Actions secret, passed only as a BuildKit secret. The VPS needs `/srv/page-flow/.env` and the host folders from `.env.example`, owned by uid 1000. Backups: `infra/backup/backup.sh` from an hourly host cron (restic to Google Drive through rclone). `.github/workflows/health.yml` pings `vars.HEALTH_URL` every 10 minutes.
 
+## Admin CLI
+
+Models, role mappings and project members are managed only from the command line (D11). Every change writes an `audit_log` row (`model.change` or `member.change`, `actor_id = 'cli'`, the actor's name in `data.actor`).
+
+```sh
+DATABASE_URL=... pnpm --filter @page-flow/db admin model:add --provider openai --model gpt-5 --input-price 1.25 --output-price 10
+DATABASE_URL=... pnpm --filter @page-flow/db admin model:enable --provider openai --model gpt-5
+DATABASE_URL=... pnpm --filter @page-flow/db admin role:map --role coder --provider openai --model gpt-5
+# On the VPS:
+docker compose run --rm migrate node packages/db/dist/cli/admin.js member:add --project acme --email a@acme.com --role admin --actor you@company.com
+```
+
+Run with no arguments for the full usage. New models start disabled. Refused: a provider the worker cannot build, mapping a role to a disabled model, disabling a model a role still maps to, and removing or demoting a project's last admin. `--shutdown-at` stores the provider's shutdown date; nothing alerts on it yet.
+
 ## Host runbook
 
 One-time setup on the VPS (Ubuntu/Debian, as root). Each item is also why the stack does not quietly fill the disk or run out of memory.

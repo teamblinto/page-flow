@@ -12,3 +12,12 @@ export { createVersion, readVersionFiles } from './versions.js';
 export { appendBriefRevision } from './briefs.js';
 export { insertPageSpec } from './page-specs.js';
 export { userSpendTodayUsd } from './spend.js';
+export {
+  AdminError,
+  addModel,
+  setModelEnabled,
+  mapRole,
+  addMember,
+  removeMember,
+  type ModelRef,
+} from './admin.js';

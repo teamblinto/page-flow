@@ -24,6 +24,7 @@ export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit'] as const;       
 export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;    // type RunStatus
 export const MODEL_ROLES = ['fast', 'vision', 'planner', 'coder'] as const;                     // type ModelRole
 export const PROJECT_ROLES = ['viewer', 'member', 'admin'] as const;                            // ascending; type ProjectRole
+export const AI_PROVIDERS = { anthropic: { imageInput: true }, openai: { imageInput: true } } as const; // providers buildModel supports; type AiProvider
 export const VERSION_SOURCES = ['generate', 'ai_run', 'manual', 'restore'] as const;            // type VersionSource
 
 export const runEventSchema; // z.discriminatedUnion('type', ...)
@@ -133,6 +134,17 @@ export function appendBriefRevision(db, { projectId, content, createdBy: string 
 export function insertPageSpec(db, { projectId, briefId: string | null, spec: PageSpec }): Promise<{ id: string }>;
 // Sum of llm_calls.cost_usd since 00:00 UTC today across runs whose created_by = userId; 0 when none (D8).
 export function userSpendTodayUsd(db, userId: string): Promise<number>;
+// Admin registry/member changes (D11). Each runs its write and one audit_log row in one tx: action 'model.change' or
+// 'member.change', actor_id 'cli', data { actor, op, ... }. Refusals throw AdminError and write nothing.
+export class AdminError extends Error {}
+export type ModelRef = { provider: string; modelId: string };
+export function addModel(db, { ...ModelRef, inputPricePerMtok, outputPricePerMtok, cachedInputPricePerMtok?, shutdownAt? }, actor): Promise<{ id: string }>; // disabled; provider must be in AI_PROVIDERS
+export function setModelEnabled(db, ref: ModelRef, enabled: boolean, actor): Promise<void>;   // disable refused while a role maps to it
+export function mapRole(db, role: ModelRole, ref: ModelRef, actor): Promise<void>;           // refused: disabled model, unsupported provider, vision without imageInput
+export function addMember(db, { projectSlug, email, role: ProjectRole }, actor): Promise<void>; // upsert; demoting the last admin refused
+export function removeMember(db, { projectSlug, email }, actor): Promise<void>;                // removing the last admin refused
+// CLI: `pnpm --filter @page-flow/db admin <model:add|model:enable|model:disable|role:map|member:add|member:remove> [--actor <name>]`
+// (packages/db/dist/cli/admin.js, needs DATABASE_URL).
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
 // sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
 // project_state.base_version_id and dirty = false. Throws if the project does not exist or a files key is under public/assets/.

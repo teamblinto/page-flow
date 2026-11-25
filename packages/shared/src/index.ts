@@ -12,6 +12,12 @@ export type ModelRole = (typeof MODEL_ROLES)[number];
 /** Ascending privilege. */
 export const PROJECT_ROLES = ['viewer', 'member', 'admin'] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
+/** Providers the worker can build a model for (`buildModel`). The admin CLI accepts only these. */
+export const AI_PROVIDERS = {
+  anthropic: { imageInput: true },
+  openai: { imageInput: true },
+} as const;
+export type AiProvider = keyof typeof AI_PROVIDERS;
 export const VERSION_SOURCES = ['generate', 'ai_run', 'manual', 'restore'] as const;
 export type VersionSource = (typeof VERSION_SOURCES)[number];
 

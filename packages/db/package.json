@@ -14,11 +14,13 @@
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "generate": "drizzle-kit generate",
-    "migrate": "node dist/migrate.js"
+    "migrate": "node dist/migrate.js",
+    "admin": "node dist/cli/admin.js"
   },
   "dependencies": {
     "@page-flow/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
+    "zod": "^4.6.7",
     "pg": "^8.23.1"
   },
   "devDependencies": {
