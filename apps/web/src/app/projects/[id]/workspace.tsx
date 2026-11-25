@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Monitor, Smartphone, Tablet } from 'lucide-react';
 import { DEV_CONTAINER_IDLE_MS, type RunEvent } from '@page-flow/shared';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,7 @@ export function Workspace({
   runKinds,
   plan,
   sharing,
+  syncBadge,
 }: {
   projectId: string;
   projectName: string;
@@ -46,6 +47,7 @@ export function Workspace({
     previewPublic: boolean;
     links: ShareLink[];
   };
+  syncBadge?: ReactNode;
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [message, setMessage] = useState('');
@@ -146,6 +148,7 @@ export function Workspace({
               </Button>
             ))}
         </header>
+        {syncBadge}
         {/* Both panes stay mounted so switching tabs keeps drafts and open streams. */}
         <div hidden={tab !== 'brief'} className="flex min-h-0 flex-1 flex-col">
           <BriefPanel projectId={projectId} />

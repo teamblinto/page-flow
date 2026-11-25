@@ -1,20 +1,24 @@
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { and, asc, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
 import {
   AccessDeniedError,
   assertProjectAccess,
+  githubRepos,
   pageSpecs,
   projects,
   runEvents,
   runs,
   shareLinks,
+  versions,
 } from '@page-flow/db';
 import { RUN_KINDS, runEventSchema } from '@page-flow/shared';
 import { getSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { env } from '@/lib/env';
 import { type ContrastEvent, isContrastEvent } from './plan-review';
+import { SyncBadge } from './sync-badge';
+import { syncStatus } from './sync-status';
 import { Workspace } from './workspace';
 
 export default async function ProjectPage({ params }: PageProps<'/projects/[id]'>) {
@@ -97,6 +101,23 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
         .orderBy(desc(shareLinks.createdAt))
     : [];
 
+  // No github_repos row means GitHub is not set up for this project: show no badge.
+  const [repo] = await db
+    .select({
+      owner: githubRepos.owner,
+      name: githubRepos.name,
+      defaultBranch: githubRepos.defaultBranch,
+      outOfSync: githubRepos.outOfSync,
+    })
+    .from(githubRepos)
+    .where(eq(githubRepos.projectId, id));
+  const [pending] = repo
+    ? await db
+        .select({ n: count() })
+        .from(versions)
+        .where(and(eq(versions.projectId, id), isNull(versions.commitSha)))
+    : [];
+
   return (
     <Workspace
       projectId={project.id}
@@ -110,6 +131,16 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
         previewPublic: project.previewPublic,
         links: links.map((l) => ({ ...l, expiresAt: l.expiresAt.toISOString() })),
       }}
+      syncBadge={
+        repo && (
+          <SyncBadge
+            status={syncStatus(repo, pending?.n ?? 0)}
+            owner={repo.owner}
+            name={repo.name}
+            branch={repo.defaultBranch}
+          />
+        )
+      }
     />
   );
 }
