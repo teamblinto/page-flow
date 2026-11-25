@@ -11,6 +11,7 @@ import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { briefs, llmCalls, messages, runs, type Db, type projects } from '@page-flow/db';
 import type { RunEvent } from '@page-flow/shared';
+import { createCheckTool } from './check-tool.js';
 import { costUsd, resolveModel, type ModelRecord } from './models.js';
 import { createReadTools } from './read-tools.js';
 import { createFileTools, resolveWorkspacePath, type ToolState } from './tools.js';
@@ -171,6 +172,16 @@ export async function runEditAgent(opts: {
     tools: {
       ...createFileTools({ root, emit, state }),
       ...createReadTools({ db, projectId: project.id, kitVersion: project.kitVersion }),
+      ...createCheckTool({
+        // root is WORKSPACES_DIR/<slug>, so the build slot mounts the same live workspace.
+        // Imported lazily: the sandbox module builds its Docker client from env on load, which loop's importers (intake, plan) never need.
+        check: async () =>
+          (await import('../sandbox/checks.js')).runChecks(
+            { db },
+            { projectId: project.id, slug: project.slug, dir: project.slug },
+          ),
+        emit,
+      }),
     },
     stopWhen: [isStepCount(maxSteps), hasToolCall('finish'), () => overBudget],
     abortSignal: signal,
