@@ -31,6 +31,21 @@ export const runEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('file_diff'), path: z.string(), diff: z.string() }),
   z.object({ type: z.literal('check_result'), ok: z.boolean(), errors: z.array(z.string()) }),
   z.object({ type: z.literal('version_created'), versionId: z.string(), number: z.number().int() }),
+  // D19: `token` is '<group>.<name>', e.g. 'color.primary'; `original` is the brand colour.
+  z.object({
+    type: z.literal('contrast_adjusted'),
+    token: z.string(),
+    original: z.string(),
+    adjusted: z.string(),
+    ratioBefore: z.number(),
+    ratioAfter: z.number(),
+  }),
+  z.object({
+    type: z.literal('contrast_fallback'),
+    token: z.string(),
+    original: z.string(),
+    fallback: z.string(),
+  }),
   z.object({ type: z.literal('error'), message: z.string() }),
   z.object({ type: z.literal('done') }),
 ]);
@@ -92,6 +107,7 @@ export type ParsedDoc = z.infer<typeof parsedDocSchema>;
 
 /** D6. A new version adds a new literal plus an upgrade function; v1 is never changed. */
 export const PAGE_BRIEF_SCHEMA_VERSION = 1;
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const str = (max: number) => z.string().trim().min(1).max(max);
 const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).max(max).default([]);
 // Only schemes that cannot run script; no whitespace or control characters, which browsers strip to reveal one.
@@ -127,7 +143,7 @@ export const pageBriefSchema = z.strictObject({
   assetIds: list(z.uuid(), 50),
   brand: z
     .strictObject({
-      colors: list(z.string().regex(/^#[0-9a-f]{6}$/i), 8),
+      colors: list(z.string().regex(HEX_COLOR_RE), 8),
       fonts: list(str(100), 4),
       logoAssetId: z.uuid().optional(),
     })
@@ -160,6 +176,31 @@ export type Catalog = z.infer<typeof catalogSchema>;
 /** The kit's `tokens.json`: group → token name → CSS value, e.g. `{ color: { primary: '#0a84ff' } }`. */
 export const themeTokensSchema = z.record(z.string(), z.record(z.string(), z.string()));
 export type ThemeTokens = z.infer<typeof themeTokensSchema>;
+
+/** D6 pattern: a new version adds a new literal plus an upgrade function; v1 is never changed. */
+export const PAGE_SPEC_SCHEMA_VERSION = 1;
+
+/** One section: a kit component name and its props, validated later against that component's `propsSchema`. */
+export const pageSpecSectionSchema = z.strictObject({
+  component: z.string().min(1).max(100),
+  props: z.unknown().refine((v) => v !== undefined, 'props is required'),
+});
+export type PageSpecSection = z.infer<typeof pageSpecSectionSchema>;
+
+/** `original` (D19) is the brand colour mapped onto this token, kept when `value` was contrast-adjusted or fell back to the kit default. */
+export const specThemeTokenSchema = z.strictObject({
+  value: z.string().min(1).max(500),
+  original: z.string().regex(HEX_COLOR_RE).optional(),
+});
+export type SpecThemeToken = z.infer<typeof specThemeTokenSchema>;
+
+/** Stored in `page_specs.plan`. `theme` mirrors `ThemeTokens` (group → token) and only holds tokens the plan sets; the rest stay the kit's. */
+export const pageSpecSchema = z.strictObject({
+  schemaVersion: z.literal(PAGE_SPEC_SCHEMA_VERSION),
+  sections: z.array(pageSpecSectionSchema).min(1).max(30),
+  theme: z.record(z.string().min(1), z.record(z.string().min(1), specThemeTokenSchema)),
+});
+export type PageSpec = z.infer<typeof pageSpecSchema>;
 
 export const RUN_EVENTS_CHANNEL = 'run_events';
 export const runEventNotifySchema = z.object({ runId: z.string(), seq: z.number().int() });

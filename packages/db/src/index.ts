@@ -10,3 +10,4 @@ export {
 export { appendRunEvent, audit } from './events.js';
 export { createVersion, readVersionFiles } from './versions.js';
 export { appendBriefRevision } from './briefs.js';
+export { insertPageSpec } from './page-specs.js';
