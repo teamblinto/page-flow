@@ -7,8 +7,18 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 import { BriefPanel } from './brief-panel';
+import { HistoryPanel } from './history-panel';
+import { type ShareLink, SharingPanel } from './sharing-panel';
 import { PlanPanel, type ProposedPlan } from './plan-panel';
 import { describe, post } from './run-client';
+
+const TABS = {
+  chat: 'Chat',
+  brief: 'Brief',
+  plan: 'Plan',
+  history: 'History',
+  sharing: 'Sharing',
+} as const;
 
 type Entry = { role: 'user' | 'assistant' | 'event'; text: string };
 
@@ -23,11 +33,19 @@ export function Workspace({
   projectName,
   runKinds,
   plan,
+  sharing,
 }: {
   projectId: string;
   projectName: string;
   runKinds: string[];
   plan: ProposedPlan | null;
+  sharing: {
+    slug: string;
+    rootDomain: string;
+    role: string;
+    previewPublic: boolean;
+    links: ShareLink[];
+  };
 }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [message, setMessage] = useState('');
@@ -36,7 +54,7 @@ export function Workspace({
   const [error, setError] = useState<string | null>(null);
   const [iframeSrc, setIframeSrc] = useState<string | null>(null);
   const [device, setDevice] = useState<keyof typeof WIDTHS>('desktop');
-  const [tab, setTab] = useState<'chat' | 'brief' | 'plan'>('chat');
+  const [tab, setTab] = useState<keyof typeof TABS>('chat');
   const source = useRef<EventSource | null>(null);
 
   useEffect(() => () => source.current?.close(), []);
@@ -114,17 +132,19 @@ export function Workspace({
       <section className="flex min-h-0 flex-col border-r" aria-label="Project">
         <header className="flex items-center gap-1 border-b px-4 py-2">
           <span className="mr-auto font-semibold">{projectName}</span>
-          {(['chat', 'brief', 'plan'] as const).map((t) => (
-            <Button
-              key={t}
-              variant={tab === t ? 'secondary' : 'ghost'}
-              size="sm"
-              aria-pressed={tab === t}
-              onClick={() => setTab(t)}
-            >
-              {{ chat: 'Chat', brief: 'Brief', plan: 'Plan' }[t]}
-            </Button>
-          ))}
+          {(Object.keys(TABS) as (keyof typeof TABS)[])
+            .filter((t) => t !== 'sharing' || sharing.role === 'admin')
+            .map((t) => (
+              <Button
+                key={t}
+                variant={tab === t ? 'secondary' : 'ghost'}
+                size="sm"
+                aria-pressed={tab === t}
+                onClick={() => setTab(t)}
+              >
+                {TABS[t]}
+              </Button>
+            ))}
         </header>
         {/* Both panes stay mounted so switching tabs keeps drafts and open streams. */}
         <div hidden={tab !== 'brief'} className="flex min-h-0 flex-1 flex-col">
@@ -133,6 +153,19 @@ export function Workspace({
         <div hidden={tab !== 'plan'} className="flex min-h-0 flex-1 flex-col">
           <PlanPanel projectId={projectId} plan={plan} />
         </div>
+        <div hidden={tab !== 'history'} className="flex min-h-0 flex-1 flex-col">
+          <HistoryPanel
+            projectId={projectId}
+            slug={sharing.slug}
+            rootDomain={sharing.rootDomain}
+            canRestore={sharing.role !== 'viewer'}
+          />
+        </div>
+        {sharing.role === 'admin' && (
+          <div hidden={tab !== 'sharing'} className="flex min-h-0 flex-1 flex-col">
+            <SharingPanel projectId={projectId} {...sharing} />
+          </div>
+        )}
         <div hidden={tab !== 'chat'} className="flex min-h-0 flex-1 flex-col">
           <ol className="flex-1 space-y-3 overflow-y-auto p-4 text-sm" aria-live="polite">
             {entries.map((entry, i) => (

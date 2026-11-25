@@ -1,6 +1,6 @@
 import { headers } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
-import { and, asc, desc, eq, inArray, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lte } from 'drizzle-orm';
 import {
   AccessDeniedError,
   assertProjectAccess,
@@ -8,10 +8,12 @@ import {
   projects,
   runEvents,
   runs,
+  shareLinks,
 } from '@page-flow/db';
 import { RUN_KINDS, runEventSchema } from '@page-flow/shared';
 import { getSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
+import { env } from '@/lib/env';
 import { type ContrastEvent, isContrastEvent } from './plan-review';
 import { Workspace } from './workspace';
 
@@ -22,14 +24,24 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
 
   const db = getDb();
+  let role;
   try {
-    await assertProjectAccess(db, { projectId: id, userId: session.user.id, minRole: 'viewer' });
+    role = await assertProjectAccess(db, {
+      projectId: id,
+      userId: session.user.id,
+      minRole: 'viewer',
+    });
   } catch (err) {
     if (err instanceof AccessDeniedError) notFound();
     throw err;
   }
   const [project] = await db
-    .select({ id: projects.id, name: projects.name })
+    .select({
+      id: projects.id,
+      name: projects.name,
+      slug: projects.slug,
+      previewPublic: projects.previewPublic,
+    })
     .from(projects)
     .where(eq(projects.id, id));
   if (!project) notFound();
@@ -69,12 +81,35 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
     }
   }
 
+  const isAdmin = role === 'admin';
+  // Only admins may manage links; the token hash never leaves the server.
+  const links = isAdmin
+    ? await db
+        .select({ id: shareLinks.id, label: shareLinks.label, expiresAt: shareLinks.expiresAt })
+        .from(shareLinks)
+        .where(
+          and(
+            eq(shareLinks.projectId, id),
+            isNull(shareLinks.revokedAt),
+            gt(shareLinks.expiresAt, new Date()),
+          ),
+        )
+        .orderBy(desc(shareLinks.createdAt))
+    : [];
+
   return (
     <Workspace
       projectId={project.id}
       projectName={project.name}
       runKinds={[...RUN_KINDS]}
       plan={spec ? { id: spec.id, spec: spec.plan, contrast } : null}
+      sharing={{
+        slug: project.slug,
+        rootDomain: env().ROOT_DOMAIN,
+        role,
+        previewPublic: project.previewPublic,
+        links: links.map((l) => ({ ...l, expiresAt: l.expiresAt.toISOString() })),
+      }}
     />
   );
 }
