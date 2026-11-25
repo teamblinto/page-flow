@@ -1,6 +1,6 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. The model is mocked.
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
@@ -22,7 +22,7 @@ import {
 import { env } from '../env.js';
 import { handleRun, type Ctx } from '../jobs/run.js';
 import { resetWorkspace } from '../workspace/materialize.js';
-import { MAX_STEPS } from './loop.js';
+import { MAX_REPAIRS, MAX_STEPS } from './loop.js';
 
 const fake = vi.hoisted(() => ({ resolveModel: vi.fn(), runChecks: vi.fn() }));
 vi.mock('../env.js', () => ({ env: {} }));
@@ -104,7 +104,7 @@ describe.skipIf(!url)('edit run', () => {
   const userId = randomUUID();
   let base = '';
 
-  async function setup(request: string) {
+  async function setup(request: string, limits: { maxTokens?: number } = {}) {
     const slug = `e-${randomUUID().slice(0, 8)}`;
     const [p] = await db
       .insert(projects)
@@ -129,9 +129,26 @@ describe.skipIf(!url)('edit run', () => {
       .values({ projectId, role: 'user', content: request, authorId: userId });
     const [run] = await db
       .insert(runs)
-      .values({ projectId, kind: 'edit', createdBy: userId })
+      .values({ projectId, kind: 'edit', createdBy: userId, ...limits })
       .returning();
     return { projectId, runId: run!.id, root: path.join(env.WORKSPACES_DIR, slug) };
+  }
+
+  /** The workspace holds exactly the base version's files, byte for byte. */
+  async function expectBaseWorkspace(projectId: string, root: string) {
+    const [v1] = await db
+      .select()
+      .from(versions)
+      .where(eq(versions.projectId, projectId))
+      .orderBy(asc(versions.number))
+      .limit(1);
+    const { files } = await readVersionFiles(db, { projectId, versionId: v1!.id });
+    const onDisk = (await readdir(root, { recursive: true, withFileTypes: true }))
+      .filter((e) => e.isFile())
+      .map((e) => path.relative(root, path.join(e.parentPath, e.name)).split(path.sep).join('/'));
+    expect(onDisk.sort()).toEqual([...files.keys()].sort());
+    for (const [p, content] of files)
+      expect(await readFile(path.join(root, p), 'utf8')).toBe(content);
   }
 
   async function outcome(projectId: string, runId: string) {
@@ -271,5 +288,94 @@ describe.skipIf(!url)('edit run', () => {
     expect(model.doStreamCalls).toHaveLength(12);
     expect(o.run.status).toBe('failed');
     expect(o.versions).toHaveLength(1);
+  });
+
+  it('fails after exactly 3 repairs of a model that keeps breaking types, restoring the base version', async () => {
+    expect(MAX_REPAIRS).toBe(3);
+    const typeError = (n: number) =>
+      `src/sections/custom/Broken${n}.tsx:1:14 TS2322: Type 'string' is not assignable to type 'number'.`;
+    let checks = 0;
+    fake.runChecks.mockImplementation(async () => ({ ok: false, errors: [typeError(++checks)] }));
+    let calls = 0;
+    // Each attempt writes a broken file, then runs the checks.
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        const n = Math.floor(calls / 2) + 1;
+        return calls++ % 2 === 0
+          ? step([
+              'create_file',
+              {
+                path: `src/sections/custom/Broken${n}.tsx`,
+                content: `export const x: number = 'a';\n`,
+              },
+            ])
+          : step(['run_checks', {}]);
+      },
+    });
+    fake.resolveModel.mockResolvedValue({ record, model });
+    const { projectId, runId, root } = await setup('Add a broken section');
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    const o = await outcome(projectId, runId);
+    // The first check plus one per repair.
+    expect(fake.runChecks).toHaveBeenCalledTimes(MAX_REPAIRS + 1);
+    expect(model.doStreamCalls).toHaveLength(2 * (MAX_REPAIRS + 1));
+    expect(fake.runChecks).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(o.run.status).toBe('failed');
+    expect(o.run.error).toContain(`after ${MAX_REPAIRS} repair attempts`);
+    expect(o.run.error).toContain(typeError(MAX_REPAIRS + 1));
+    expect(o.payloads).toContainEqual({ type: 'error', message: o.run.error });
+    expect(o.payloads.filter((e) => e.type === 'check_result')).toHaveLength(MAX_REPAIRS + 1);
+    expect(o.versions).toHaveLength(1);
+    await expectBaseWorkspace(projectId, root);
+  });
+
+  it('restores the base version and creates no version when the model errors mid-edit', async () => {
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        if (calls++ > 0) throw new Error('provider exploded');
+        return step(
+          ['edit_file', { path: 'src/App.tsx', old_string: `'Spring sale'`, new_string: `'Half'` }],
+          ['create_file', { path: 'src/sections/custom/Stray.tsx', content: FAQ }],
+        );
+      },
+    });
+    fake.resolveModel.mockResolvedValue({ record, model });
+    const { projectId, runId, root } = await setup('Change the headline');
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    const o = await outcome(projectId, runId);
+    expect(o.toolCalls).toEqual(['edit_file', 'create_file']);
+    expect(o.run).toMatchObject({ status: 'failed', error: 'provider exploded' });
+    expect(o.versions).toHaveLength(1);
+    await expectBaseWorkspace(projectId, root);
+  });
+
+  it('stops on the per-run budget after an unchecked edit, says why and restores the base version', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: [
+        step(['create_file', { path: 'src/sections/custom/Faq.tsx', content: FAQ }]),
+        step(['run_checks', {}]),
+      ],
+    });
+    fake.resolveModel.mockResolvedValue({ record, model });
+    // One step uses 15 tokens.
+    const { projectId, runId, root } = await setup('Add a FAQ', { maxTokens: 10 });
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    const o = await outcome(projectId, runId);
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(o.run.status).toBe('failed');
+    expect(o.run.error).toMatch(/^run stopped: budget exceeded \(15 tokens/);
+    expect(o.payloads).toContainEqual({ type: 'error', message: o.run.error });
+    expect(o.versions).toHaveLength(1);
+    await expectBaseWorkspace(projectId, root);
   });
 });

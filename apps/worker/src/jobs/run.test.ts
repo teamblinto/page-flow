@@ -16,6 +16,7 @@ import {
   user,
   versions,
 } from '@page-flow/db';
+import { JOBS } from '@page-flow/shared';
 import { env } from '../env.js';
 import { resetWorkspace } from '../workspace/materialize.js';
 import { handleRun, type Ctx } from './run.js';
@@ -150,6 +151,7 @@ describe.skipIf(!url)('handleRun failure', () => {
       expect.objectContaining({ runId, projectId }),
       'workspace reset after failed run failed',
     );
+    expect(ctx.boss.send).toHaveBeenCalledWith(JOBS.workspaceReset, { projectId });
   });
 
   it('fails without touching the workspace when the creator has lost project access', async () => {

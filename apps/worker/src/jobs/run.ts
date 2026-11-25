@@ -150,13 +150,33 @@ export async function handleRun(
       log.error({ runId, name: err instanceof Error ? err.name : typeof err }, 'run failed');
     else log.error({ err, runId }, 'run failed');
     // Intake and plan write no workspace files, so there is nothing to restore.
-    if (!noWorkspace)
-      await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch((e: unknown) =>
-        log.error(
-          { err: e, runId, projectId: project.id },
-          'workspace reset after failed run failed',
-        ),
-      );
+    if (!noWorkspace) {
+      // Renewed first: a run that outlived its lease must not reset under another writer.
+      const held = await acquireProjectLease(db, {
+        projectId: project.id,
+        writer,
+        ttlMs: RUN_LEASE_MS,
+      }).catch(() => false);
+      const reset =
+        held &&
+        (await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).then(
+          () => true,
+          (e: unknown) => {
+            log.error(
+              { err: e, runId, projectId: project.id },
+              'workspace reset after failed run failed',
+            );
+            return false;
+          },
+        ));
+      if (!reset) {
+        try {
+          await ctx.boss.send(JOBS.workspaceReset, { projectId: project.id });
+        } catch (e) {
+          log.error({ err: e, runId }, 'could not queue workspace reset');
+        }
+      }
+    }
     await finish('failed', err instanceof Error ? err.message : String(err)).catch((e: unknown) =>
       log.error({ err: e, runId }, 'could not record run failure'),
     );

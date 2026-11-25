@@ -93,4 +93,15 @@ describe('runChecks', () => {
     await expect(runChecks(ctx, { ...args, slug: 'other', dir: 'other' })).rejects.toThrow();
     expect(fake.runOneShot).not.toHaveBeenCalled();
   });
+
+  it('passes the run signal to the build slot and stops once it aborts', async () => {
+    const ac = new AbortController();
+    fake.runOneShot.mockImplementation(async () => {
+      ac.abort(new Error('run cancelled'));
+      return { exitCode: 124, output: '' };
+    });
+    await expect(runChecks(ctx, { ...args, signal: ac.signal })).rejects.toThrow('run cancelled');
+    expect(fake.runOneShot).toHaveBeenCalledTimes(1);
+    expect(fake.runOneShot.mock.calls[0]![0]).toMatchObject({ signal: ac.signal });
+  });
 });

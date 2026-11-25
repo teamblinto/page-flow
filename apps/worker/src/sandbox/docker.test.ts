@@ -116,6 +116,31 @@ describe('kit version and image', () => {
     expect(await oneShot('0.0.0-fixture')).toEqual({ exitCode: 0, output: 'ok' });
     expect(fake.createContainer.mock.calls[0]![0].Image).toBe('lp-runtime:0.0.0-fixture');
   });
+
+  it('kills a running one-shot as soon as its signal aborts', async () => {
+    const ac = new AbortController();
+    const kill = vi.fn(async () => undefined);
+    fake.createContainer.mockResolvedValue({
+      ...container,
+      kill,
+      start: vi.fn(async () => setTimeout(() => ac.abort(), 5)),
+      wait: () => new Promise(() => undefined),
+    });
+    const r = await runOneShot({
+      projectId: randomUUID(),
+      slug: 'shop',
+      kitVersion: '0.0.0-fixture',
+      dir: 'shop',
+      cmd: ['pnpm', 'build'],
+      memoryBytes: 1,
+      // Far beyond the test timeout: only the abort can end the wait.
+      timeoutMs: 600_000,
+      signal: ac.signal,
+    });
+    expect(r.exitCode).toBe(124);
+    expect(kill).toHaveBeenCalled();
+    expect(container.remove).toHaveBeenCalled();
+  });
 });
 
 describe('image one-shot', () => {

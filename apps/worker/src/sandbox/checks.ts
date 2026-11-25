@@ -45,7 +45,12 @@ const CHECKS = [
 /** Runs `tsc --noEmit` and ESLint on `dir` (relative to WORKSPACES_DIR) in the build slot: offline, non-root, memory-capped. */
 export async function runChecks(
   ctx: { db: Db },
-  { projectId, slug, dir }: { projectId: string; slug: string; dir: string },
+  {
+    projectId,
+    slug,
+    dir,
+    signal,
+  }: { projectId: string; slug: string; dir: string; signal?: AbortSignal },
 ): Promise<{ ok: boolean; errors: string[] }> {
   const [project] = await ctx.db
     .select({ slug: projects.slug, kitVersion: projects.kitVersion })
@@ -57,6 +62,7 @@ export async function runChecks(
   let ok = true;
   const errors: string[] = [];
   for (const check of CHECKS) {
+    signal?.throwIfAborted();
     const { exitCode, output } = await runOneShot({
       projectId,
       slug,
@@ -65,7 +71,10 @@ export async function runChecks(
       cmd: check.cmd,
       memoryBytes: CHECK_MEMORY,
       timeoutMs: CHECK_TIMEOUT_MS,
+      signal,
     });
+    // A killed check's output is not a result.
+    signal?.throwIfAborted();
     if (exitCode === 0) continue;
     ok = false;
     const found = check.parse(output);

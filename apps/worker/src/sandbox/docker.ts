@@ -77,13 +77,25 @@ function inBuildSlot<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function waitOrTimeout<T>(p: Promise<T>, ms: number): Promise<T | 'timeout'> {
+/** An abort ends the wait like a timeout, so the caller kills the container. */
+async function waitOrTimeout<T>(
+  p: Promise<T>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<T | 'timeout'> {
   let timer: NodeJS.Timeout | undefined;
-  const timedOut = new Promise<'timeout'>((r) => (timer = setTimeout(() => r('timeout'), ms)));
+  let onAbort = () => undefined as void;
+  const timedOut = new Promise<'timeout'>((r) => {
+    timer = setTimeout(() => r('timeout'), ms);
+    onAbort = () => r('timeout');
+    if (signal?.aborted) onAbort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
   try {
     return await Promise.race([p, timedOut]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -98,6 +110,8 @@ type KitOneShot = {
   cmd: string[];
   memoryBytes: number;
   timeoutMs: number;
+  /** Aborting kills the container; a run not yet started in the build slot never starts. */
+  signal?: AbortSignal;
 };
 
 /** A tool image (e.g. INTAKE_IMAGE) with no workspace: inputs are bound read-only, stdout is kept apart from stderr. */
@@ -220,6 +234,7 @@ async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; outp
     'oneshot',
   );
   return inBuildSlot(async () => {
+    opts.signal?.throwIfAborted();
     const container = await docker.createContainer({
       ...base,
       Cmd: opts.cmd,
@@ -231,6 +246,7 @@ async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; outp
       const result = await waitOrTimeout(
         container.wait() as Promise<{ StatusCode: number }>,
         opts.timeoutMs,
+        opts.signal,
       );
       if (result === 'timeout') await container.kill().catch(() => undefined);
       const logs = (await container.logs({ stdout: true, stderr: true })).toString('utf8');

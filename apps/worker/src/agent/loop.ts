@@ -158,7 +158,8 @@ export async function runEditAgent(opts: {
   };
   let tokens = 0;
   let cost = 0;
-  let overBudget = false;
+  let failedChecks = 0;
+  let checkErrors: string[] = [];
   let lastFinish = '';
   let text = '';
   let pending = '';
@@ -184,15 +185,38 @@ export async function runEditAgent(opts: {
           const seen = state.codeEdits;
           const result = await (
             await import('../sandbox/checks.js')
-          ).runChecks({ db }, { projectId: project.id, slug: project.slug, dir: project.slug });
+          ).runChecks(
+            { db },
+            { projectId: project.id, slug: project.slug, dir: project.slug, signal },
+          );
           if (result.ok) state.checkedEdits = Math.max(state.checkedEdits, seen);
+          else {
+            failedChecks++;
+            checkErrors = result.errors;
+          }
           return result;
         },
         emit,
       }),
     },
     // Not hasToolCall('finish'): a finish refused for missing checks must not end the run.
-    stopWhen: [isStepCount(maxSteps), () => state.finished, () => overBudget],
+    stopWhen: [
+      isStepCount(maxSteps),
+      () => state.finished,
+      // The first failed check plus one per repair attempt.
+      () => failedChecks > MAX_REPAIRS,
+      // From the steps, not the stream counters: the stream is read after this runs.
+      ({ steps }) => {
+        const used = steps.reduce(
+          (a, s) => ({
+            tokens: a.tokens + (s.usage.inputTokens ?? 0) + (s.usage.outputTokens ?? 0),
+            cost: a.cost + costUsd(record, s.usage),
+          }),
+          { tokens: 0, cost: 0 },
+        );
+        return used.tokens > maxTokens || used.cost > maxCost;
+      },
+    ],
     abortSignal: signal,
   });
 
@@ -232,7 +256,6 @@ export async function runEditAgent(opts: {
         });
         tokens += step.tokens;
         cost += step.cost;
-        overBudget = tokens > maxTokens || cost > maxCost;
         lastFinish = part.finishReason;
         break;
       }
@@ -242,18 +265,19 @@ export async function runEditAgent(opts: {
   }
   await flush();
 
+  // Limits first: a run cut short by one also has unchecked edits, and the limit is the reason.
   if (signal.aborted) throw new Error('run stopped: time limit reached or worker shutting down');
+  if (!state.finished && (tokens > maxTokens || cost > maxCost))
+    throw new Error(`run stopped: budget exceeded (${tokens} tokens, $${cost.toFixed(4)})`);
+  if (failedChecks > MAX_REPAIRS)
+    throw new Error(
+      `run_checks still failed after ${MAX_REPAIRS} repair attempts:\n${checkErrors.join('\n')}`,
+    );
+  if (!state.finished && (lastFinish === 'tool-calls' || state.changed.size > 0))
+    throw new Error(`run stopped after ${maxSteps} steps without finishing`);
   // finish checks this too; this catches a free-form edit that ran after finish in the same step.
   if (state.codeEdits > state.checkedEdits)
     throw new Error('run changed code without passing run_checks');
-  if (!state.finished) {
-    if (overBudget)
-      throw new Error(`run stopped: budget exceeded (${tokens} tokens, $${cost.toFixed(4)})`);
-    const stoppedMidEdit = lastFinish === 'tool-calls' || state.changed.size > 0;
-    if (stoppedMidEdit) {
-      throw new Error(`run stopped after ${maxSteps} steps without finishing`);
-    }
-  }
   opts.log.info(
     { runId: run.id, tokens, cost, files: [...state.changed.keys()] },
     'agent loop done',
