@@ -2,6 +2,7 @@ import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Logger } from 'pino';
+import { z } from 'zod';
 import {
   acquireProjectLease,
   appendRunEvent,
@@ -18,6 +19,7 @@ import { RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
 import { runPlan } from '../agent/plan.js';
 import { env } from '../env.js';
 import { resetWorkspace } from '../workspace/materialize.js';
+import { runGenerate, TEMPLATE_DIR } from './generate.js';
 import { resetUnderLease } from './workspace-reset.js';
 
 export type Ctx = { db: Db; boss: PgBoss; log: Logger };
@@ -25,12 +27,15 @@ export type Ctx = { db: Db; boss: PgBoss; log: Logger };
 const VERSION_WRITE_MARGIN_MS = 5 * 60_000;
 export const RUN_LEASE_MS = RUN_TIME_LIMIT_MS + VERSION_WRITE_MARGIN_MS;
 
+const runPayloadSchema = z.object({ runId: z.uuid() });
+
 export async function handleRun(
   ctx: Ctx,
-  { runId }: JobPayloads['run'],
+  data: JobPayloads['run'],
   jobSignal: AbortSignal,
 ): Promise<void> {
   const { db, log } = ctx;
+  const { runId } = runPayloadSchema.parse(data);
   const [row] = await db
     .select({ run: runs, project: projects })
     .from(runs)
@@ -83,6 +88,20 @@ export async function handleRun(
       await finish('succeeded');
       return;
     }
+    if (run.kind === 'generate') {
+      const version = await runGenerate({
+        ctx,
+        run,
+        kitVersion: project.kitVersion,
+        templateDir: TEMPLATE_DIR,
+      });
+      await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
+      await emit({ type: 'version_created', versionId: version.id, number: version.number });
+      await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
+      await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
+      await finish('succeeded');
+      return;
+    }
     if (run.kind !== 'edit') {
       await finish('failed', `"${run.kind}" runs are not implemented in the scaffold yet`);
       return;
@@ -117,9 +136,9 @@ export async function handleRun(
     }
     await finish('succeeded');
   } catch (err) {
-    // Intake and plan errors can carry client material (prompt, parser output); log the name only.
+    // Intake, plan and generate errors can carry client material (prompt, parser output, spec); log the name only.
     const noWorkspace = run.kind === 'intake' || run.kind === 'plan';
-    if (noWorkspace)
+    if (noWorkspace || run.kind === 'generate')
       log.error({ runId, name: err instanceof Error ? err.name : typeof err }, 'run failed');
     else log.error({ err, runId }, 'run failed');
     // Intake and plan write no workspace files, so there is nothing to restore.
