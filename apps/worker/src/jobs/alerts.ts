@@ -10,7 +10,7 @@ const MIN_FREE_MEM = 300 * 1024 ** 2;
 const MIN_FREE_DISK_RATIO = 0.1;
 const MAX_READY_JOBS = 20;
 const MAX_FAILED_JOBS = 5;
-const MAX_DAILY_SPEND_USD = 25;
+const MAX_DAILY_SPEND_USD = 25; // D8
 const RENOTIFY_MS = 60 * 60_000;
 
 const lastSentAtByKind = new Map<string, number>();
@@ -36,7 +36,10 @@ export async function handleAlerts(ctx: Ctx): Promise<void> {
   const [spend] = await ctx.db
     .select({ usd: sql<string>`coalesce(sum(${llmCalls.costUsd}), 0)` })
     .from(llmCalls)
-    .where(gte(llmCalls.createdAt, sql`date_trunc('day', now())`));
+    // Same UTC day boundary as `userSpendTodayUsd`, independent of the session TimeZone.
+    .where(
+      gte(llmCalls.createdAt, sql`date_trunc('day', now() at time zone 'utc') at time zone 'utc'`),
+    );
   const usd = Number(spend?.usd ?? 0);
   if (usd > MAX_DAILY_SPEND_USD) problems.push(`AI spend today: $${usd.toFixed(2)}`);
 

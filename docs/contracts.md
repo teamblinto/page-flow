@@ -171,7 +171,21 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 | Cost                | $2        | per run (`runs.max_cost_usd` overrides)                                                                                                                                       |
 | Wall time           | 5 minutes | per run (`RUN_TIME_LIMIT_MS`)                                                                                                                                                 |
 | Daily budget        | $10       | per user (`DAILY_BUDGET_USD`): `userSpendTodayUsd` (since 00:00 UTC, runs with `created_by` = user); a run (not `generate`) is refused before it starts once spend is over it |
-| Daily spend alert   | $25       | whole team: all `llm_calls` today (`alerts` job)                                                                                                                              |
+| Daily spend alert   | $25       | whole team: all `llm_calls` since 00:00 UTC (`alerts` job, fires above $25)                                                                                                   |
+
+### Alerts (`alerts` job)
+
+Cron every 5 minutes; posts to `GOOGLE_CHAT_WEBHOOK_URL` (skipped when unset; the URL is never logged). Thresholds are constants in `apps/worker/src/jobs/alerts.ts`; only the spend figure is a D8 decision, the others are the values the code already had.
+
+| Check            | Fires when                                 |
+| ---------------- | ------------------------------------------ |
+| Free memory      | below 300 MB                               |
+| Free disk        | below 10% on the `PREVIEWS_DIR` volume     |
+| Queue backlog    | more than 20 ready jobs in one queue       |
+| Queue failures   | 5 or more failed jobs in one queue         |
+| Daily spend (D8) | team `llm_calls` since 00:00 UTC above $25 |
+
+De-duplication: one message lists every problem not sent in the last hour (re-notify interval 60 minutes), keyed per kind (per queue for the queue checks). A problem is re-sent only once more than 60 minutes have passed since it was last sent; a condition that recovers and trips again within that hour is not re-sent (the interval does not reset on recovery). If the webhook call fails, nothing is marked sent, so the next check retries. The state is in memory: a worker restart re-sends active problems.
 
 ## Environment variables
 
