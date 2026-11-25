@@ -1,6 +1,6 @@
-import { audit, projects, shareLinks } from '@page-flow/db';
+import { audit, projects, shareLinks, versions } from '@page-flow/db';
 import { hashToken, newOpaqueToken, SHARE_TOKEN_PARAM } from '@page-flow/shared';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { HttpError, route } from '@/lib/api';
 import { getDb } from '@/lib/db';
@@ -20,12 +20,20 @@ export const POST = route(
       .select({ slug: projects.slug })
       .from(projects)
       .where(eq(projects.id, projectId));
+    // D12: the link keeps the build of the version that is current when it is created.
+    const [latest] = await db
+      .select({ id: versions.id })
+      .from(versions)
+      .where(eq(versions.projectId, projectId))
+      .orderBy(desc(versions.number))
+      .limit(1);
     const token = newOpaqueToken();
     const [link] = await db
       .insert(shareLinks)
       .values({
         projectId,
         tokenHash: hashToken(token),
+        versionId: latest?.id ?? null,
         label: body.label,
         expiresAt: new Date(Date.now() + body.expiresInDays * 86_400_000),
         createdBy: user.id,

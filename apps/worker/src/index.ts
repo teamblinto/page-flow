@@ -7,6 +7,7 @@ import { handleAlerts } from './jobs/alerts.js';
 import { handleAssetProcess } from './jobs/asset-process.js';
 import { handleGithubSync } from './jobs/github-sync.js';
 import { handlePreviewBuild } from './jobs/preview-build.js';
+import { handlePrune } from './jobs/prune.js';
 import { handleRepoCreate } from './jobs/repo-create.js';
 import { failOrphanedRuns, handleRun, RUN_LEASE_MS, type Ctx } from './jobs/run.js';
 import { handleSandboxStart } from './jobs/sandbox-start.js';
@@ -60,7 +61,9 @@ await work(JOBS.repoCreate, (data) => handleRepoCreate(ctx, data));
 await work(JOBS.alerts, () => handleAlerts(ctx));
 await work(JOBS.workspaceReset, (data, _signal, jobId) => handleWorkspaceReset(ctx, data, jobId));
 await work(JOBS.assetProcess, (data) => handleAssetProcess(ctx, data));
+await work(JOBS.prune, () => handlePrune(ctx));
 await boss.schedule(JOBS.alerts, '*/5 * * * *');
+await boss.schedule(JOBS.prune, '30 3 * * *');
 
 const reaper = setInterval(() => {
   reapIdle()
