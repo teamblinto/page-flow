@@ -164,7 +164,7 @@ A version is an immutable snapshot in Postgres. The GitHub commit and the previe
 
 - One private repo per project, created empty by the `repo-create` job through one GitHub App; the template files (D3, `infra/project-template/`) reach it as the v1 commit.
 - One sync job per project pushes pending versions in number order through the Git Data API, one commit per version, with a `Builder-Version` trailer.
-- A push to `main` from anyone else sets the project to "out of sync" with an explicit Import button. Developers work on branches.
+- A push to `main` from anyone else sets the project to "out of sync"; the project page shows an "Out of sync" badge with written instructions for developers and has no Import action (D10). Developers work on branches.
 - CI in project repos runs on pull requests and release tags only.
 
 **Previews**

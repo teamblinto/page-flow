@@ -145,6 +145,12 @@ export function addMember(db, { projectSlug, email, role: ProjectRole }, actor):
 export function removeMember(db, { projectSlug, email }, actor): Promise<void>;                // removing the last admin refused
 // CLI: `pnpm --filter @page-flow/db admin <model:add|model:enable|model:disable|role:map|member:add|member:remove> [--actor <name>]`
 // (packages/db/dist/cli/admin.js, needs DATABASE_URL).
+//   model:add      --provider <p> --model <id> --input-price <usd/Mtok> --output-price <usd/Mtok> [--cached-input-price <usd/Mtok>] [--shutdown-at <ISO date>]
+//   model:enable | model:disable  --provider <p> --model <id>
+//   role:map       --role <fast|vision|planner|coder> --provider <p> --model <id>
+//   member:add     --project <slug> --email <email> --role <viewer|member|admin>
+//   member:remove  --project <slug> --email <email>
+//   --actor defaults to the OS user and is stored in audit_log.data.actor.
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
 // sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
 // project_state.base_version_id and dirty = false. Throws if the project does not exist or a files key is under public/assets/.
@@ -262,6 +268,7 @@ The `provider-smoke` job in `ci.yml` runs `apps/worker/dist/smoke/provider-smoke
 - PDF and DOCX uploads: `asset-process` marks them `ready` after a magic-byte sniff in the worker (no container); `processed_hash` stays null, so they can be parsed but never served or put in a manifest. Only images get a `processed_hash`.
 - Preview builds: `${PREVIEWS_DIR}/<slug>/<versionNumber>/` and a `current` symlink to the latest.
 - Build directory: `${WORKSPACES_DIR}/.builds/<slug>/<versionNumber>-<jobId>/`, one per `preview-build` job, so a retry or a second worker never shares it. The job materialises the version there (never the live workspace), bind-mounts it at `/workspace` in the one-shot build container, copies `dist` out and removes the directory, on success or failure. The leading `.` keeps it clear of slugs. A project container may mount only `<slug>` or one of that slug's build directories.
+- Dev session: `POST /api/projects/:id/sandbox/session` (viewer) enqueues `sandbox-start` and returns `{ iframeUrl: 'https://<slug>.dev.<root>/', authUrl: '<APP_URL>/api/preview-auth?host=<slug>.dev.<root>&path=/' }`. It does not wait for the container and has no "slots full" signal: at `MAX_DEV_CONTAINERS` the worker stops the least recently used dev container (P8.4 open).
 - Dev container: name `pf-dev-<slug>`, on `PROJECTS_NETWORK`, Vite on port `5173`; gateway proxies to `http://pf-dev-<slug>:5173`.
 - Container labels: `page-flow.project=<projectId>`, `page-flow.slug=<slug>`, `page-flow.kind=dev|oneshot`.
 - Intake image: source `infra/intake-image/`, image `${INTAKE_IMAGE}` (`page-flow-intake`), built locally or in `deploy.yml`, no registry. Run only through `runOneShot` (network `none`, read-only rootfs, non-root, no capabilities, no secrets, memory/PID caps, timeout, assets read-only, one writable tmpfs/out dir). Only `/tmp` (tmpfs, 64 MB) and, for `process`, `/out` are writable. Commands: `parse <assetId>:<pdf|docx|image> ...` reads each raw upload bound read-only at `/in/<assetId>` and prints `ParsedDoc[]` as JSON (`parseUploads` in `apps/worker/src/jobs/intake-parse.ts`, stdout capped at 1 MiB); `process` reads `/in/source`, re-encodes the image (SVG rasterised to PNG, EXIF stripped, dimensions capped), writes `/out/<sha256>.<ext>` and prints `{ hash, mime, width, height }` (`handleAssetProcess` in `apps/worker/src/jobs/asset-process.ts`, stdout capped at 4 KiB).
