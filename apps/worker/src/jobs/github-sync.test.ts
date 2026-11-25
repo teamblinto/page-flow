@@ -1,6 +1,6 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. GitHub is mocked.
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { asc, eq } from 'drizzle-orm';
@@ -209,6 +209,29 @@ describe.skipIf(!url)('github-sync', () => {
     await handleGithubSync(ctx, { projectId }, gh.client, assetsDir);
     const [s1] = await rows(projectId);
     expect(gh.filesOf(s1!.sha!)['public/assets/logo.png']).toBe('PNGDATA');
+  });
+
+  it('refuses a symlinked asset and pushes nothing', async () => {
+    const { projectId, slug } = await project();
+    await mkdir(path.join(assetsDir, projectId), { recursive: true });
+    const secret = path.join(assetsDir, `secret-${projectId}.txt`);
+    await writeFile(secret, 'SECRET');
+    await symlink(secret, path.join(assetsDir, projectId, 'leak.png'));
+    const [v1] = await rows(projectId);
+    const [row] = await db.select().from(versions).where(eq(versions.id, v1!.id));
+    await db
+      .update(versions)
+      .set({ manifest: { ...row!.manifest, 'public/assets/leak.png': 'h-leak' } })
+      .where(eq(versions.id, v1!.id));
+
+    const gh = fakeGit(slug);
+    await expect(handleGithubSync(ctx, { projectId }, gh.client, assetsDir)).rejects.toThrow(
+      'asset is not a regular file: leak.png',
+    );
+    expect((await rows(projectId)).every((r) => r.sha === null)).toBe(true);
+    expect(
+      gh.request.mock.calls.some(([, , b]) => String(JSON.stringify(b)).includes('U0VDUkVU')),
+    ).toBe(false);
   });
 
   it('fails without storing anything while GitHub is unreachable', async () => {

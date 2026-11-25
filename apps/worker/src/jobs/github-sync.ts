@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { githubRepos, readVersionFiles, versions } from '@page-flow/db';
@@ -91,10 +91,11 @@ export async function handleGithubSync(
       const name = p.slice(ASSETS_PREFIX.length);
       if (!name || name === '..' || /[/\\]/.test(name)) throw new Error(`bad asset path: ${p}`);
       const file = path.join(assetsDir, projectId, name);
-      const sha = await blob(v.manifest[p]!, async () => ({
-        content: (await readFile(file)).toString('base64'),
-        encoding: 'base64',
-      }));
+      const sha = await blob(v.manifest[p]!, async () => {
+        // As in materialize: a symlink could leak a file outside the project's assets.
+        if (!(await lstat(file)).isFile()) throw new Error(`asset is not a regular file: ${name}`);
+        return { content: (await readFile(file)).toString('base64'), encoding: 'base64' };
+      });
       tree.push({ path: p, mode: '100644', type: 'blob', sha });
     }
     // No base_tree: the commit's tree is exactly this version's manifest.
