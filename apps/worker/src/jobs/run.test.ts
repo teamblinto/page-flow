@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createDb,
   createVersion,
+  projectMembers,
   projectState,
+  runEvents,
   projects,
   runs,
   user,
@@ -56,6 +58,7 @@ describe.skipIf(!url)('handleRun failure', () => {
       .returning();
     const projectId = p!.id;
     await db.insert(projectState).values({ projectId });
+    await db.insert(projectMembers).values({ projectId, userId });
     const v = await createVersion(db, {
       projectId,
       files: new Map(Object.entries(files)),
@@ -64,7 +67,10 @@ describe.skipIf(!url)('handleRun failure', () => {
       authorId: null,
     });
     await resetWorkspace(ctx, { projectId, slug });
-    const [run] = await db.insert(runs).values({ projectId, kind: 'edit' }).returning();
+    const [run] = await db
+      .insert(runs)
+      .values({ projectId, kind: 'edit', createdBy: userId })
+      .returning();
     return {
       projectId,
       slug,
@@ -144,5 +150,35 @@ describe.skipIf(!url)('handleRun failure', () => {
       expect.objectContaining({ runId, projectId }),
       'workspace reset after failed run failed',
     );
+  });
+
+  it('fails without touching the workspace when the creator has lost project access', async () => {
+    const { projectId, runId, root } = await setup();
+    await db.delete(projectMembers).where(eq(projectMembers.projectId, projectId));
+    agent.runEditAgent.mockClear();
+    await writeFile(path.join(root, 'src/a.ts'), 'local');
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    expect(await state(projectId, runId)).toEqual({
+      writer: null,
+      status: 'failed',
+      error: 'You no longer have access to this project.',
+    });
+    expect(agent.runEditAgent).not.toHaveBeenCalled();
+    expect(await readFile(path.join(root, 'src/a.ts'), 'utf8')).toBe('local');
+    expect(await db.select().from(versions).where(eq(versions.projectId, projectId))).toHaveLength(
+      1,
+    );
+    const events = await db
+      .select()
+      .from(runEvents)
+      .where(eq(runEvents.runId, runId))
+      .orderBy(asc(runEvents.seq));
+    expect(events.map((e) => e.payload)).toEqual([
+      { type: 'error', message: 'You no longer have access to this project.' },
+      { type: 'status', status: 'failed' },
+      { type: 'done' },
+    ]);
   });
 });

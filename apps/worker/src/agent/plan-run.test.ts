@@ -6,7 +6,16 @@ import path from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { briefs, createDb, pageSpecs, projects, runEvents, runs, user } from '@page-flow/db';
+import {
+  briefs,
+  createDb,
+  pageSpecs,
+  projectMembers,
+  projects,
+  runEvents,
+  runs,
+  user,
+} from '@page-flow/db';
 import { PAGE_BRIEF_SCHEMA_VERSION, pageSpecSchema } from '@page-flow/shared';
 import { env } from '../env.js';
 import { handleRun, type Ctx } from '../jobs/run.js';
@@ -74,6 +83,7 @@ describe.skipIf(!url)('plan run', () => {
         kitVersion: KIT,
       })
       .returning();
+    await db.insert(projectMembers).values({ projectId: p!.id, userId });
     if (withBrief)
       await db.insert(briefs).values({
         projectId: p!.id,

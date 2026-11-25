@@ -10,6 +10,7 @@ import {
   createDb,
   insertPageSpec,
   pageSpecs,
+  projectMembers,
   projectState,
   projects,
   readVersionFiles,
@@ -65,6 +66,7 @@ describe.skipIf(!url)('handleRun generate', () => {
       .returning();
     const projectId = p!.id;
     await db.insert(projectState).values({ projectId });
+    await db.insert(projectMembers).values({ projectId, userId });
     const { id: specId } = await insertPageSpec(db, { projectId, briefId: null, spec });
     if (approve)
       await db

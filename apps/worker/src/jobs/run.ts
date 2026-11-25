@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   acquireProjectLease,
   appendRunEvent,
+  getProjectRole,
   createVersion,
   messages,
   projects,
@@ -58,6 +59,13 @@ export async function handleRun(
     await emit({ type: 'status', status });
     await emit({ type: 'done' });
   };
+
+  // Same minimum role as the routes that start runs; membership can change while the run is queued.
+  const role = run.createdBy ? await getProjectRole(db, project.id, run.createdBy) : null;
+  if (role !== 'admin' && role !== 'member') {
+    await finish('failed', 'You no longer have access to this project.');
+    return;
+  }
 
   const writer = `run:${runId}`;
   if (

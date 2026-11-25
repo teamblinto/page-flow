@@ -7,7 +7,16 @@ import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assets, briefs, createDb, projects, runEvents, runs, user } from '@page-flow/db';
+import {
+  assets,
+  briefs,
+  createDb,
+  projectMembers,
+  projects,
+  runEvents,
+  runs,
+  user,
+} from '@page-flow/db';
 import { PAGE_BRIEF_SCHEMA_VERSION, type ParsedDoc } from '@page-flow/shared';
 import { handleRun, type Ctx } from '../jobs/run.js';
 import { env } from '../env.js';
@@ -75,6 +84,7 @@ describe.skipIf(!url)('intake run', () => {
         kitVersion: '0.0.0',
       })
       .returning();
+    await db.insert(projectMembers).values({ projectId: p!.id, userId });
     const [run] = await db
       .insert(runs)
       .values({ projectId: p!.id, kind: 'intake', input, createdBy: userId })
