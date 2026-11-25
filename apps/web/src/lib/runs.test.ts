@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { assets, createDb, runs, user } from '@page-flow/db';
+import { aiModels, assets, createDb, messages, modelRoles, runs, user } from '@page-flow/db';
 import { route } from './api';
 import { createProject } from './projects';
 import { runBody, startRun } from './runs';
@@ -32,6 +32,8 @@ describe('runBody', () => {
     [{ kind: 'intake', text: 'hi' }],
     [{ kind: 'intake', assetIds: [randomUUID()] }],
     [{ kind: 'edit', message: 'make it blue' }],
+    [{ kind: 'edit', retryOfRunId: randomUUID(), aiModelId: randomUUID() }],
+    [{ kind: 'plan' }],
   ])('accepts %j', (body) => {
     expect(runBody.safeParse(body).success).toBe(true);
   });
@@ -41,6 +43,10 @@ describe('runBody', () => {
     [{ kind: 'intake', assetIds: ['not-a-uuid'] }],
     [{ kind: 'intake', text: 'x'.repeat(50_001) }],
     [{ kind: 'nope' }],
+    [{ kind: 'edit', retryOfRunId: randomUUID() }],
+    [{ kind: 'edit', aiModelId: randomUUID() }],
+    [{ kind: 'edit', retryOfRunId: randomUUID(), aiModelId: randomUUID(), message: 'x' }],
+    [{ kind: 'edit', retryOfRunId: 'nope', aiModelId: randomUUID() }],
   ])('rejects %j', (body) => {
     expect(runBody.safeParse(body).success).toBe(false);
   });
@@ -135,6 +141,150 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
     const res = await send(body);
     expect(res.status).toBe(400);
     expect(holder.enqueue).not.toHaveBeenCalled();
+  });
+
+  describe('retry on another model (D23)', () => {
+    const model = async (enabled = true) => {
+      const [m] = await db
+        .insert(aiModels)
+        .values({
+          provider: 'openai',
+          modelId: `m-${randomUUID()}`,
+          inputPricePerMtok: '1',
+          outputPricePerMtok: '1',
+          enabled,
+        })
+        .returning();
+      return m!.id;
+    };
+    let used = '';
+    let other = '';
+    beforeAll(async () => {
+      used = await model();
+      other = await model();
+    });
+
+    const sendTo = (pid: string, body: unknown) =>
+      post(
+        new Request(`http://localhost:3000/api/projects/${pid}/runs`, {
+          method: 'POST',
+          headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }),
+        { params: Promise.resolve({ id: pid }) },
+      );
+
+    /** A fresh project whose latest run is a failed edit on `aiModelId` with a user message. */
+    async function failedEdit(
+      opts: { aiModelId?: string | null; kind?: 'edit' | 'intake'; message?: boolean } = {},
+    ) {
+      const pid = (
+        await createProject(db, {
+          name: 'Retry',
+          slug: `rt-${randomUUID().slice(0, 8)}`,
+          ownerId: userId,
+        })
+      ).id;
+      const [run] = await db
+        .insert(runs)
+        .values({
+          projectId: pid,
+          kind: opts.kind ?? 'edit',
+          status: 'failed',
+          createdBy: userId,
+          aiModelId: opts.aiModelId === undefined ? used : opts.aiModelId,
+        })
+        .returning();
+      if (opts.message !== false)
+        await db.insert(messages).values({
+          projectId: pid,
+          runId: run!.id,
+          role: 'user',
+          content: 'Make it blue',
+          selectedElement: { file: 'src/App.tsx' },
+          authorId: userId,
+        });
+      return { pid, failedId: run!.id };
+    }
+
+    const retry = (pid: string, retryOfRunId: string, aiModelId = other) =>
+      sendTo(pid, { kind: 'edit', retryOfRunId, aiModelId });
+
+    async function expectRefused(res: Response, status: number, code: string, pid: string, n = 1) {
+      expect(res.status).toBe(status);
+      expect((await res.json()).error).toBe(code);
+      expect(await db.select().from(runs).where(eq(runs.projectId, pid))).toHaveLength(n);
+      expect(holder.enqueue).not.toHaveBeenCalled();
+    }
+
+    it('queues a retry on the chosen model with the failed run message copied', async () => {
+      const { pid, failedId } = await failedEdit();
+      const res = await retry(pid, failedId);
+      expect(res.status).toBe(201);
+      const { runId } = await res.json();
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(row).toMatchObject({
+        kind: 'edit',
+        status: 'queued',
+        retryOfRunId: failedId,
+        aiModelId: other,
+        createdBy: userId,
+      });
+      const copied = await db.select().from(messages).where(eq(messages.runId, runId));
+      expect(copied).toMatchObject([
+        { role: 'user', content: 'Make it blue', selectedElement: { file: 'src/App.tsx' } },
+      ]);
+      expect(holder.enqueue).toHaveBeenCalledWith('run', { runId });
+    });
+
+    it('returns 404 run_not_found for a run of another project', async () => {
+      const { failedId } = await failedEdit();
+      const { pid } = await failedEdit();
+      await expectRefused(await retry(pid, failedId), 404, 'run_not_found', pid);
+    });
+
+    it('returns 409 retry_not_failed for a run that did not fail', async () => {
+      const { pid, failedId } = await failedEdit();
+      await db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, failedId));
+      await expectRefused(await retry(pid, failedId), 409, 'retry_not_failed', pid);
+    });
+
+    it('returns 409 retry_not_edit for a failed run of another kind', async () => {
+      const { pid, failedId } = await failedEdit({ kind: 'intake' });
+      await expectRefused(await retry(pid, failedId), 409, 'retry_not_edit', pid);
+    });
+
+    it('returns 409 retry_not_latest when a newer run exists', async () => {
+      const { pid, failedId } = await failedEdit();
+      await db
+        .insert(runs)
+        .values({ projectId: pid, kind: 'edit', status: 'succeeded', createdBy: userId });
+      await expectRefused(await retry(pid, failedId), 409, 'retry_not_latest', pid, 2);
+    });
+
+    it('returns 409 retry_no_message when the failed run has no user message', async () => {
+      const { pid, failedId } = await failedEdit({ message: false });
+      await expectRefused(await retry(pid, failedId), 409, 'retry_no_message', pid);
+    });
+
+    it.each([
+      ['an unknown model', async () => randomUUID(), 'model_unavailable'],
+      ['a disabled model', () => model(false), 'model_unavailable'],
+      ['the failed run model', async () => used, 'model_same'],
+    ])('returns 422 for %s', async (_, pick, code) => {
+      const { pid, failedId } = await failedEdit();
+      await expectRefused(await retry(pid, failedId, await pick()), 422, code, pid);
+    });
+
+    it('compares a legacy run without ai_model_id against the current coder primary', async () => {
+      const { pid, failedId } = await failedEdit({ aiModelId: null });
+      // shortcut: model_roles is shared with other test files; a concurrent remap of coder could flake this.
+      await db
+        .insert(modelRoles)
+        .values({ role: 'coder', aiModelId: used })
+        .onConflictDoUpdate({ target: modelRoles.role, set: { aiModelId: used } });
+      await expectRefused(await retry(pid, failedId, used), 422, 'model_same', pid);
+    });
   });
 
   it('rejects a foreign Origin', async () => {

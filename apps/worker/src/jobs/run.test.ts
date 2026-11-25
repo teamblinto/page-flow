@@ -181,6 +181,28 @@ describe.skipIf(!url)('handleRun failure', () => {
     expect(ctx.boss.send).toHaveBeenCalledWith(JOBS.workspaceReset, { projectId });
   });
 
+  it("starts a retry from the base version even when the failed run's restore did not happen", async () => {
+    const { projectId, runId: failedId, root } = await setup();
+    await db.update(runs).set({ status: 'failed' }).where(eq(runs.id, failedId));
+    // Leftovers of the failed run, as if its reset failed and was only queued.
+    await writeFile(path.join(root, 'src/a.ts'), 'half-edited');
+    await writeFile(path.join(root, 'src/new.ts'), 'stray');
+    await unlink(path.join(root, 'src/b.ts'));
+    const [retry] = await db
+      .insert(runs)
+      .values({ projectId, kind: 'edit', createdBy: userId, retryOfRunId: failedId })
+      .returning();
+    const start: Record<string, string> = {};
+    agent.runEditAgent.mockImplementationOnce(async ({ root: dir }) => {
+      for (const p of await listFiles(dir)) start[p] = await readFile(path.join(dir, p), 'utf8');
+      throw new Error('stop after capture');
+    });
+
+    await handleRun(ctx, { runId: retry!.id }, new AbortController().signal);
+
+    expect(start).toEqual(files);
+  });
+
   it('fails without touching the workspace when the creator has lost project access', async () => {
     const { projectId, runId, root } = await setup();
     await db.delete(projectMembers).where(eq(projectMembers.projectId, projectId));

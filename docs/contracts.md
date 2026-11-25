@@ -292,6 +292,14 @@ The `provider-smoke` job in `ci.yml` runs `apps/worker/dist/smoke/provider-smoke
 - Contrast (`brandTheme` in `apps/worker/src/agent/contrast.ts`): the background is kit `color.background`, else `color.bg`, else `#ffffff`. A token whose name matches `text`, `foreground` or `fg` (any case), or starts with `on-`/`on<Upper>`, needs 4.5:1; any other token 3:1. For each set fill token, the kit's paired foreground token, the first of `<token>-foreground`, `<token>Foreground`, `on-<token>`, `on<Token>` that exists, needs 4.5:1 against the fill. Non-hex kit values are not checked (logged). The result is `theme.color` only.
 - On success the spec is saved with `insertPageSpec` (status `proposed`). Run events and logs carry error paths and component names, never brief content or provider error text.
 
+## Retry on another model (P6.7, D23)
+
+- Every edit run sets `runs.ai_model_id` (and `runs.model`, `<provider>/<modelId>`) when it starts: the `coder` primary from `model_roles` for a normal run, the requested model for a retry (the route stores it at insert). `runEditAgent` calls `resolveModel` once and uses that model for every step, so remapping `model_roles` mid-run changes nothing and the provider never switches. A retry model that was disabled after queuing fails the run.
+- Request: `POST /api/projects/:id/runs` with `{ kind: 'edit', retryOfRunId: uuid, aiModelId: uuid }`, no `message` (`retryOfRunId` and `aiModelId` go together; otherwise 400 `invalid_request`). Same minimum role as any run (`member`). A normal edit stays `{ kind: 'edit', message? }`.
+- Checks, in order: `retryOfRunId` is a run of this project (else 404 `run_not_found`); it is an `edit` run (409 `retry_not_edit`); its status is `failed` (409 `retry_not_failed`); it is the project's newest run by `created_at` (409 `retry_not_latest`, which also covers a queued or running run); `aiModelId` is an enabled `ai_models` row (422 `model_unavailable`); it differs from the failed run's `ai_model_id` (422 `model_same`). A failed run from before `0003` has a null `ai_model_id` and is compared with the current `coder` primary instead. The failed run's first `user` message must exist (409 `retry_no_message`).
+- The new run copies that message (`content`, `selected_element`) server-side as its own `user` message and sets `retry_of_run_id`. The one-active-run index (409 `run_active`) and the worker's daily budget apply as for any run. The agent's context drops the identical copies of the request left by the failed attempts just before it.
+- Workspace: the worker rewrites the workspace from `project_state.base_version_id` under the run's lease before the agent starts, because the failed run's own reset may have only been queued. A retry therefore always starts from the base version.
+
 ## Preview access flow
 
 1. Gateway gets a request for a private host without a valid `pf_preview` cookie → 302 to `${APP_URL}/api/preview-auth?host=<host>&path=<path>`.

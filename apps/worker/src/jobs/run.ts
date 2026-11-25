@@ -131,6 +131,9 @@ export async function handleRun(
     }
 
     const root = path.join(env.WORKSPACES_DIR, project.slug);
+    // A retry starts from the base version (D23). The failed run's restore already did this, but its reset may
+    // have failed and only been queued, so it is redone here under this run's lease.
+    if (run.retryOfRunId) await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
     const { state, text } = await runEditAgent({
       db,
       log,

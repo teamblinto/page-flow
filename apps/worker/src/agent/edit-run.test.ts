@@ -8,6 +8,7 @@ import { asc, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   acquireProjectLease,
+  aiModels,
   createDb,
   createVersion,
   llmCalls,
@@ -68,14 +69,19 @@ const FAQ = `export function Faq({ title }: { title: string }) {
   return <section>{title}</section>;
 }
 `;
-const record = {
-  id: randomUUID(),
-  provider: 'anthropic',
-  modelId: 'mock',
-  inputPricePerMtok: '1',
-  outputPricePerMtok: '1',
-  cachedInputPricePerMtok: null,
+const modelRow = (provider: string) => {
+  const id = randomUUID();
+  return {
+    id,
+    provider,
+    modelId: `mock-${id}`,
+    inputPricePerMtok: '1',
+    outputPricePerMtok: '1',
+    cachedInputPricePerMtok: null,
+  };
 };
+const record = modelRow('anthropic');
+const otherRecord = modelRow('openai');
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: 5, text: 5, reasoning: undefined },
@@ -219,11 +225,106 @@ describe.skipIf(!url)('edit run', () => {
     await mkdir(env.WORKSPACES_DIR);
     await mkdir(env.ASSETS_DIR);
     await db.insert(user).values({ id: userId, name: 'Owner', email: `${userId}@example.com` });
+    // runs.ai_model_id references these rows.
+    await db.insert(aiModels).values([record, otherRecord].map((r) => ({ ...r, enabled: true })));
   });
   beforeEach(() => vi.clearAllMocks());
   afterAll(async () => {
     await pool.end();
     await rm(base, { recursive: true, force: true });
+  });
+
+  describe('model fixed for the whole run (D23)', () => {
+    // An in-memory coder mapping: other test files remap the shared model_roles table concurrently.
+    let coderPrimary = '';
+    const byId = new Map<string, { record: typeof record; model: MockLanguageModelV4 }>();
+    const stays = (r: typeof record) => {
+      const model = new MockLanguageModelV4({
+        doStream: async () => {
+          // Remap the role after the first call: a re-resolve by role would now get the other model.
+          if (model.doStreamCalls.length === 1) {
+            coderPrimary = coderPrimary === record.id ? otherRecord.id : record.id;
+            return step(['read_file', { path: 'src/App.tsx' }]);
+          }
+          return step(['finish', { summary: 'Done.' }]);
+        },
+      });
+      byId.set(r.id, { record: r, model });
+      return model;
+    };
+    beforeEach(() => {
+      fake.resolveModel.mockImplementation(async (_db: unknown, _role: string, id?: string) =>
+        byId.get(id ?? coderPrimary)!,
+      );
+    });
+
+    it('records the coder primary at run start and keeps it when the role is remapped mid-run', async () => {
+      coderPrimary = record.id;
+      const primary = stays(record);
+      const other = stays(otherRecord);
+      const { runId } = await setup('Read the app');
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const [r] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(r).toMatchObject({
+        status: 'succeeded',
+        aiModelId: record.id,
+        model: `anthropic/${record.modelId}`,
+      });
+      expect(coderPrimary).toBe(otherRecord.id);
+      expect(primary.doStreamCalls).toHaveLength(2);
+      expect(other.doStreamCalls).toHaveLength(0);
+      expect(fake.resolveModel).toHaveBeenCalledTimes(1);
+      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'coder', undefined);
+    });
+
+    it('runs a retry on the requested model only and sends the request once', async () => {
+      coderPrimary = record.id;
+      const primary = stays(record);
+      const chosen = stays(otherRecord);
+      const { projectId, runId: failedId } = await setup('Make it blue');
+      await db
+        .update(runs)
+        .set({ status: 'failed', aiModelId: record.id })
+        .where(eq(runs.id, failedId));
+      // As POST /runs stores a retry: the failed run's message copied onto the new run.
+      const [retry] = await db
+        .insert(runs)
+        .values({
+          projectId,
+          kind: 'edit',
+          createdBy: userId,
+          retryOfRunId: failedId,
+          aiModelId: otherRecord.id,
+        })
+        .returning();
+      await db.insert(messages).values({
+        projectId,
+        runId: retry!.id,
+        role: 'user',
+        content: 'Make it blue',
+        authorId: userId,
+      });
+      await db
+        .update(runs)
+        .set({ createdAt: sql`now()` })
+        .where(eq(runs.id, retry!.id));
+
+      await handleRun(ctx, { runId: retry!.id }, new AbortController().signal);
+
+      const [r] = await db.select().from(runs).where(eq(runs.id, retry!.id));
+      expect(r).toMatchObject({
+        status: 'succeeded',
+        aiModelId: otherRecord.id,
+        model: `openai/${otherRecord.modelId}`,
+      });
+      expect(chosen.doStreamCalls).toHaveLength(2);
+      expect(primary.doStreamCalls).toHaveLength(0);
+      expect(fake.resolveModel).toHaveBeenCalledTimes(1);
+      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'coder', otherRecord.id);
+      expect(promptTexts(chosen).filter((t) => t === 'Make it blue')).toHaveLength(1);
+    });
   });
 
   it('changes the hero headline through update_props, without run_checks, as one version', async () => {

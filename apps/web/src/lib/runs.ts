@@ -1,6 +1,6 @@
-import { assets, messages, runs, type Db } from '@page-flow/db';
+import { aiModels, assets, messages, modelRoles, runs, type Db } from '@page-flow/db';
 import { intakeRunInputSchema, JOBS, type RunKind } from '@page-flow/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { HttpError, isUniqueViolation } from './api';
 import { getDb } from './db';
@@ -16,20 +16,37 @@ export async function insertRun(
     userId,
     kind,
     message,
+    selectedElement,
     input,
-  }: { projectId: string; userId: string; kind: RunKind; message?: string; input?: unknown },
+    aiModelId,
+    retryOfRunId,
+  }: {
+    projectId: string;
+    userId: string;
+    kind: RunKind;
+    message?: string;
+    selectedElement?: unknown;
+    input?: unknown;
+    aiModelId?: string;
+    retryOfRunId?: string;
+  },
 ): Promise<string> {
   const [run] = await tx
     .insert(runs)
-    .values({ projectId, kind, createdBy: userId, input })
+    .values({ projectId, kind, createdBy: userId, input, aiModelId, retryOfRunId })
     .returning({ id: runs.id })
     .catch((err: unknown) => {
       throw isUniqueViolation(err) ? new HttpError(409, 'run_active') : err;
     });
   if (message)
-    await tx
-      .insert(messages)
-      .values({ projectId, runId: run!.id, role: 'user', content: message, authorId: userId });
+    await tx.insert(messages).values({
+      projectId,
+      runId: run!.id,
+      role: 'user',
+      content: message,
+      selectedElement,
+      authorId: userId,
+    });
   return run!.id;
 }
 
@@ -37,10 +54,68 @@ export const runBody = z.discriminatedUnion('kind', [
   // Intake fields are re-checked with intakeRunInputSchema (its refine cannot be extended).
   z.strictObject({ kind: z.literal('intake'), ...intakeRunInputSchema.shape }),
   z.object({
-    kind: z.enum(['plan', 'generate', 'edit']),
+    kind: z.enum(['plan', 'generate']),
     message: z.string().trim().min(1).max(10_000).optional(),
   }),
+  // A retry (D23) sends retryOfRunId and aiModelId together and no message: the failed run's is reused.
+  z
+    .object({
+      kind: z.literal('edit'),
+      message: z.string().trim().min(1).max(10_000).optional(),
+      retryOfRunId: z.uuid().optional(),
+      aiModelId: z.uuid().optional(),
+    })
+    .refine(
+      (b) =>
+        (b.retryOfRunId === undefined) === (b.aiModelId === undefined) &&
+        !(b.retryOfRunId && b.message !== undefined),
+      { message: 'a retry sends retryOfRunId and aiModelId together, without message' },
+    ),
 ]);
+
+/** Checks a retry of `retryOfRunId` on `aiModelId` (D23) and returns the failed run's user message to reuse. */
+async function checkRetry(
+  db: Db,
+  projectId: string,
+  { retryOfRunId, aiModelId }: { retryOfRunId: string; aiModelId: string },
+) {
+  const [failed] = await db
+    .select()
+    .from(runs)
+    .where(and(eq(runs.id, retryOfRunId), eq(runs.projectId, projectId)));
+  if (!failed) throw new HttpError(404, 'run_not_found');
+  if (failed.kind !== 'edit') throw new HttpError(409, 'retry_not_edit');
+  if (failed.status !== 'failed') throw new HttpError(409, 'retry_not_failed');
+  const [latest] = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(eq(runs.projectId, projectId))
+    .orderBy(desc(runs.createdAt), desc(runs.id))
+    .limit(1);
+  if (latest?.id !== failed.id) throw new HttpError(409, 'retry_not_latest');
+
+  const [model] = await db.select().from(aiModels).where(eq(aiModels.id, aiModelId));
+  if (!model?.enabled) throw new HttpError(422, 'model_unavailable');
+  // A run from before ai_model_id was recorded is taken to have used the current coder primary.
+  let used = failed.aiModelId;
+  if (!used) {
+    const [role] = await db
+      .select({ aiModelId: modelRoles.aiModelId })
+      .from(modelRoles)
+      .where(eq(modelRoles.role, 'coder'));
+    used = role?.aiModelId ?? null;
+  }
+  if (used === aiModelId) throw new HttpError(422, 'model_same');
+
+  const [message] = await db
+    .select({ content: messages.content, selectedElement: messages.selectedElement })
+    .from(messages)
+    .where(and(eq(messages.runId, failed.id), eq(messages.role, 'user')))
+    .orderBy(asc(messages.createdAt))
+    .limit(1);
+  if (!message) throw new HttpError(409, 'retry_no_message');
+  return message;
+}
 
 /** Handler of `POST /api/projects/:id/runs`; route.ts wraps it in `route()`. */
 export async function startRun({
@@ -71,13 +146,20 @@ export async function startRun({
     }
     input = intake;
   }
+  const retry =
+    body.kind === 'edit' && body.retryOfRunId && body.aiModelId
+      ? { retryOfRunId: body.retryOfRunId, aiModelId: body.aiModelId }
+      : undefined;
+  const reused = retry ? await checkRetry(db, projectId, retry) : undefined;
   const runId = await db.transaction((tx) =>
     insertRun(tx, {
       projectId,
       userId: user.id,
       kind: body.kind,
-      message: 'message' in body ? body.message : undefined,
+      message: reused ? reused.content : 'message' in body ? body.message : undefined,
+      selectedElement: reused?.selectedElement ?? undefined,
       input,
+      ...retry,
     }),
   );
   await enqueue(JOBS.run, { runId });

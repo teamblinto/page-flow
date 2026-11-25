@@ -103,6 +103,12 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
   ).reverse();
   const request = history.at(-1);
   if (!request || request.role !== 'user') throw new Error('edit run has no user message');
+  // A retry copies the failed run's message; failed runs add no reply, so the copies sit just before it.
+  while (run.retryOfRunId && history.length > 1) {
+    const prev = history.at(-2)!;
+    if (prev.role !== 'user' || prev.content !== request.content) break;
+    history.splice(-2, 1);
+  }
 
   const [brief] = await db
     .select({ content: briefs.content })
@@ -179,10 +185,11 @@ export async function runEditAgent(opts: {
   signal: AbortSignal;
 }): Promise<{ state: ToolState; text: string }> {
   const { db, run, project, root, emit } = opts;
-  const { record, model } = await resolveModel(db, 'coder');
+  // Resolved once: the run keeps this model even if model_roles changes while it runs (D23).
+  const { record, model } = await resolveModel(db, 'coder', run.aiModelId ?? undefined);
   await db
     .update(runs)
-    .set({ model: `${record.provider}/${record.modelId}` })
+    .set({ model: `${record.provider}/${record.modelId}`, aiModelId: record.id })
     .where(eq(runs.id, run.id));
 
   const maxSteps = Math.min(run.maxSteps ?? MAX_STEPS, MAX_STEPS);
