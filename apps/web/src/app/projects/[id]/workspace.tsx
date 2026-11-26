@@ -243,6 +243,8 @@ export function Workspace({
         </div>
         <div className="flex flex-1 justify-center overflow-auto p-4">
           {iframeSrc ? (
+            // allow-same-origin is safe here: the preview runs on its own origin, and every builder
+            // response sends frame-ancestors 'none', so no builder page can load in this frame.
             <iframe
               key={iframeSrc}
               src={iframeSrc}

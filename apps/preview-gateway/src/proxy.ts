@@ -19,7 +19,10 @@ export function devTarget(slug: string): string {
  * Proxies HTTP and the Vite HMR WebSocket to the project's dev container.
  * `overrideHeaders` are forced onto every upstream response so the dev server cannot weaken our CSP.
  */
-export function createDevProxy(overrideHeaders: (req: IncomingMessage) => Record<string, string>) {
+export function createDevProxy(
+  overrideHeaders: (req: IncomingMessage) => Record<string, string>,
+  upstream: (slug: string) => string = devTarget,
+) {
   // Host is kept as-is (no changeOrigin): the HMR client connects back to the page's own host.
   const proxy = createProxyServer({ xfwd: true, proxyTimeout: 60_000 });
 
@@ -46,11 +49,11 @@ export function createDevProxy(overrideHeaders: (req: IncomingMessage) => Record
   return {
     web(req: IncomingMessage, res: ServerResponse, slug: string) {
       scrub(req);
-      proxy.web(req, res, { target: devTarget(slug) });
+      proxy.web(req, res, { target: upstream(slug) });
     },
     ws(req: IncomingMessage, socket: Duplex, head: Buffer, slug: string) {
       scrub(req);
-      proxy.ws(req, socket, head, { target: devTarget(slug) });
+      proxy.ws(req, socket, head, { target: upstream(slug) });
     },
   };
 }
