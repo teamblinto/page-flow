@@ -192,6 +192,24 @@ Migration `0003` (the only schema change for Phases 7–11):
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
 
+## Audit log (P10.6)
+
+`audit(db, { actorId, action, projectId?, data? })` appends to `audit_log`. `actor_id` is a user id, `cli` (admin CLI) or null; `data` never holds an email, a token or client content. "Publishes" in the docs are share links (D12). `apps/web/src/lib/audit-coverage.test.ts` checks that each required action below has a writer.
+
+| Action                 | Written by                                                      | `data`                                                                                                                              |
+| ---------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.sign_in`         | Better Auth `session.create.after` hook (`lib/auth.ts`)         | none; `actor_id` is the user                                                                                                        |
+| `auth.sign_in_refused` | the `user.create.before` / `session.create.before` domain check | `{ reason: 'domain' }`; the address is never stored or logged; `actor_id` is the user id when the account already exists, else null |
+| `share_link.create`    | `POST /api/projects/:id/share-links`                            | `{ linkId }`                                                                                                                        |
+| `share_link.revoke`    | `DELETE /api/projects/:id/share-links`                          | `{ linkId }`                                                                                                                        |
+| `preview.visibility`   | `PATCH /api/projects/:id/preview`                               | `{ public }`                                                                                                                        |
+| `model.change`         | admin CLI (`packages/db/src/admin.ts`)                          | `{ actor, op, ... }`                                                                                                                |
+| `member.change`        | admin CLI (`packages/db/src/admin.ts`)                          | `{ actor, op, ... }`                                                                                                                |
+| `project.create`       | `POST /api/projects`                                            | `{ slug }`                                                                                                                          |
+| `github.external_push` | `POST /api/webhooks/github`                                     | `{ after, pusher }` (GitHub login)                                                                                                  |
+
+A sign-in that Google or Better Auth refuses before our hooks run (a wrong `hd` claim, a failed OAuth exchange) writes no row.
+
 ## Budgets (D8)
 
 | Limit               | Value     | Scope                                                                                                                                                                         |
