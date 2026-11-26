@@ -1,22 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import {
-  constants,
-  copyFile,
-  lstat,
-  mkdir,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
-import { projectState, readVersionFiles, type Db } from '@page-flow/db';
-import { SLUG_REGEX } from '@page-flow/shared';
+import { and, eq } from 'drizzle-orm';
+import { projectState, readVersionFiles, versions, type Db } from '@page-flow/db';
+import { ASSETS_MANIFEST_PREFIX as ASSETS_PREFIX, SLUG_REGEX } from '@page-flow/shared';
 import { normaliseRelPath } from '../agent/tools.js';
 import { env } from '../env.js';
-
-const ASSETS_PREFIX = 'public/assets/';
+import { readManifestAsset } from './assets.js';
 
 type WorkspaceCtx = { db: Db };
 
@@ -26,13 +16,7 @@ function canonical(p: string): string {
   return p;
 }
 
-function assetName(p: string): string {
-  const name = canonical(p).slice(ASSETS_PREFIX.length);
-  if (!p.startsWith(ASSETS_PREFIX) || !name || name.includes('/')) {
-    throw new Error(`asset path must be ${ASSETS_PREFIX}<file>: ${p}`);
-  }
-  return name;
-}
+type AssetSource = { projectId: string; manifest: Record<string, string> };
 
 const STAGING_SUFFIX = /^[0-9a-f-]{36}\.(new|old)$/;
 
@@ -51,15 +35,19 @@ async function removeStaleStaging(targetDir: string) {
   }
 }
 
-/** Builds the tree in a hidden sibling directory, then swaps it into `targetDir`. Assets come from `assetsDir`. */
+/**
+ * Builds the tree in a hidden sibling directory, then swaps it into `targetDir`. Asset bytes come
+ * from `${ASSETS_DIR}/processed/<projectId>/`, re-verified against the manifest before the swap.
+ */
 async function replaceDir(
   targetDir: string,
   files: Map<string, string>,
   assets: string[],
-  assetsDir: string,
+  source: AssetSource | null,
 ) {
   for (const p of files.keys()) canonical(p);
-  const names = assets.map(assetName);
+  for (const p of assets) canonical(p);
+  if (assets.length && !source) throw new Error('assets need a source');
 
   await removeStaleStaging(targetDir);
   const tag = path.join(path.dirname(targetDir), `.${path.basename(targetDir)}.${randomUUID()}`);
@@ -72,11 +60,15 @@ async function replaceDir(
       await mkdir(path.dirname(abs), { recursive: true });
       await writeFile(abs, content, { flag: 'wx' });
     }
-    if (names.length) await mkdir(path.join(tmp, ASSETS_PREFIX), { recursive: true });
-    for (const name of names) {
-      const src = path.join(assetsDir, name);
-      if (!(await lstat(src)).isFile()) throw new Error(`asset is not a regular file: ${name}`);
-      await copyFile(src, path.join(tmp, ASSETS_PREFIX, name), constants.COPYFILE_EXCL);
+    if (assets.length) await mkdir(path.join(tmp, ASSETS_PREFIX), { recursive: true });
+    for (const p of assets) {
+      const bytes = await readManifestAsset({
+        assetsDir: env.ASSETS_DIR,
+        projectId: source!.projectId,
+        manifestPath: p,
+        hash: source!.manifest[p]!,
+      });
+      await writeFile(path.join(tmp, p), bytes, { flag: 'wx' });
     }
 
     // Swap entries, not the directory: dev containers bind-mount it, and a replaced directory would vanish from under them.
@@ -97,8 +89,15 @@ export async function materializeVersion(
   opts: { projectId: string; slug: string; versionId: string; targetDir: string },
 ): Promise<void> {
   const { files, assets } = await readVersionFiles(ctx.db, opts);
-  // Same layout as the upload route: ${ASSETS_DIR}/<projectId>/<hash>.<ext>.
-  await replaceDir(opts.targetDir, files, assets, path.join(env.ASSETS_DIR, opts.projectId));
+  const manifest = assets.length
+    ? (
+        await ctx.db
+          .select({ manifest: versions.manifest })
+          .from(versions)
+          .where(and(eq(versions.id, opts.versionId), eq(versions.projectId, opts.projectId)))
+      )[0]!.manifest
+    : {};
+  await replaceDir(opts.targetDir, files, assets, { projectId: opts.projectId, manifest });
 }
 
 /** Rewrites `${WORKSPACES_DIR}/<slug>/` from project_state.base_version_id, or empties it. Caller holds the lease. */
@@ -115,6 +114,6 @@ export async function resetWorkspace(
   if (state?.versionId) {
     await materializeVersion(ctx, { projectId, slug, versionId: state.versionId, targetDir });
   } else {
-    await replaceDir(targetDir, new Map(), [], '');
+    await replaceDir(targetDir, new Map(), [], null);
   }
 }

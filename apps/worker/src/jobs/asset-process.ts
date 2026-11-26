@@ -4,7 +4,11 @@ import path from 'node:path';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { assets } from '@page-flow/db';
-import { assetProcessPayloadSchema, type JobPayloads } from '@page-flow/shared';
+import {
+  assetProcessPayloadSchema,
+  PROCESSED_IMAGE_EXT,
+  type JobPayloads,
+} from '@page-flow/shared';
 import { env } from '../env.js';
 import { runOneShot } from '../sandbox/docker.js';
 import { rawHostPath } from './intake-parse.js';
@@ -14,12 +18,8 @@ const PROCESS_MEMORY = 512 * 1024 ** 2;
 const PROCESS_TIMEOUT_MS = 2 * 60_000;
 const MAX_STDOUT = 4096;
 
-const IMAGE_EXT: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-};
+// Shared with createVersion, so a `ready` image always has a manifest extension.
+const IMAGE_EXT: Record<string, string> = PROCESSED_IMAGE_EXT;
 const DOC_MIMES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

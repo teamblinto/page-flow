@@ -1,11 +1,19 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. GitHub is mocked.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { createDb, createVersion, githubRepos, projects, user, versions } from '@page-flow/db';
+import {
+  assets,
+  createDb,
+  createVersion,
+  githubRepos,
+  projects,
+  user,
+  versions,
+} from '@page-flow/db';
 import { GithubError, type GithubClient } from '../github/client.js';
 import { commitMessage, handleGithubSync } from './github-sync.js';
 import type { Ctx } from './run.js';
@@ -193,45 +201,100 @@ describe.skipIf(!url)('github-sync', () => {
     expect((await rows(projectId))[2]!.sha).toBe(v3!.sha);
   });
 
-  it('pushes assets from ASSETS_DIR as base64 blobs', async () => {
-    const { projectId, slug } = await project();
-    await mkdir(path.join(assetsDir, projectId), { recursive: true });
-    await writeFile(path.join(assetsDir, projectId, 'logo.png'), 'PNGDATA');
-    // Assets enter the manifest by hash only (asset-process); add one to v1.
-    const [v1] = await rows(projectId);
-    const [row] = await db.select().from(versions).where(eq(versions.id, v1!.id));
-    await db
-      .update(versions)
-      .set({ manifest: { ...row!.manifest, 'public/assets/logo.png': 'h-logo' } })
-      .where(eq(versions.id, v1!.id));
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x7f]);
+  const pngSha = createHash('sha256').update(png).digest('hex');
+  const pngPath = `public/assets/${pngSha}.png`;
 
+  /** A project whose only version carries one processed asset; `place` decides what is on disk. */
+  async function assetProject(place: (dir: string) => Promise<void>) {
+    const slug = `a-${randomUUID().slice(0, 8)}`;
+    const [p] = await db
+      .insert(projects)
+      .values({ slug, name: 'Sync assets', ownerId: userId, kitVersion: '0.0.0-fixture' })
+      .returning();
+    const projectId = p!.id;
+    await db.insert(githubRepos).values({ projectId, owner: 'acme', name: slug });
+    await db.insert(assets).values({
+      projectId,
+      hash: 'f'.repeat(64),
+      size: png.length,
+      mime: 'image/png',
+      filename: 'logo.png',
+      path: `raw/${projectId}/x.png`,
+      status: 'ready',
+      processedHash: pngSha,
+      processedMime: 'image/png',
+    });
+    const dir = path.join(assetsDir, 'processed', projectId);
+    await mkdir(dir, { recursive: true });
+    await place(dir);
+    await createVersion(db, {
+      projectId,
+      files: new Map([['src/App.tsx', 'x']]),
+      assets: [pngSha],
+      source: 'generate',
+      summary: 'v1',
+      authorId: null,
+    });
+    return { projectId, slug };
+  }
+  const blobsSent = (gh: ReturnType<typeof fakeGit>) =>
+    gh.request.mock.calls
+      .filter(([m, p]) => m === 'POST' && String(p).endsWith('/blobs'))
+      .map(([, , b]) => b as { content: string; encoding: string });
+
+  it('pushes processed assets from ASSETS_DIR/processed/<projectId>/ as exact base64 blobs', async () => {
+    const { projectId, slug } = await assetProject((dir) =>
+      writeFile(path.join(dir, `${pngSha}.png`), png),
+    );
     const gh = fakeGit(slug);
     await handleGithubSync(ctx, { projectId }, gh.client, assetsDir);
     const [s1] = await rows(projectId);
-    expect(gh.filesOf(s1!.sha!)['public/assets/logo.png']).toBe('PNGDATA');
+    expect(Object.keys(gh.filesOf(s1!.sha!)).sort()).toEqual([pngPath, 'src/App.tsx'].sort());
+    const blob = blobsSent(gh).find((b) => b.encoding === 'base64')!;
+    expect(Buffer.from(blob.content, 'base64').equals(png)).toBe(true);
   });
 
-  it('refuses a symlinked asset and pushes nothing', async () => {
-    const { projectId, slug } = await project();
+  it('never reads the pre-D20 layout ASSETS_DIR/<projectId>/<name>', async () => {
+    const { projectId, slug } = await assetProject(async () => {});
     await mkdir(path.join(assetsDir, projectId), { recursive: true });
-    const secret = path.join(assetsDir, `secret-${projectId}.txt`);
-    await writeFile(secret, 'SECRET');
-    await symlink(secret, path.join(assetsDir, projectId, 'leak.png'));
-    const [v1] = await rows(projectId);
-    const [row] = await db.select().from(versions).where(eq(versions.id, v1!.id));
-    await db
-      .update(versions)
-      .set({ manifest: { ...row!.manifest, 'public/assets/leak.png': 'h-leak' } })
-      .where(eq(versions.id, v1!.id));
-
+    await writeFile(path.join(assetsDir, projectId, `${pngSha}.png`), png);
     const gh = fakeGit(slug);
     await expect(handleGithubSync(ctx, { projectId }, gh.client, assetsDir)).rejects.toThrow(
-      'asset is not a regular file: leak.png',
+      `asset ${pngSha}.png is missing`,
     );
     expect((await rows(projectId)).every((r) => r.sha === null)).toBe(true);
+  });
+
+  it('refuses a swapped asset file and pushes none of its bytes', async () => {
+    const { projectId, slug } = await assetProject((dir) =>
+      writeFile(path.join(dir, `${pngSha}.png`), 'SECRET'),
+    );
+    const gh = fakeGit(slug);
+    const err = await handleGithubSync(ctx, { projectId }, gh.client, assetsDir).catch(
+      (e: Error) => e,
+    );
+    expect((err as Error).message).toBe(`asset ${pngSha}.png does not match its manifest hash`);
+    expect((await rows(projectId)).every((r) => r.sha === null)).toBe(true);
+    expect(blobsSent(gh).some((b) => b.encoding === 'base64')).toBe(false);
     expect(
       gh.request.mock.calls.some(([, , b]) => String(JSON.stringify(b)).includes('U0VDUkVU')),
     ).toBe(false);
+  });
+
+  it('refuses a symlinked asset and pushes nothing', async () => {
+    const { projectId, slug } = await assetProject(async (dir) => {
+      // The link target holds the right bytes: the link itself is refused, not just its content.
+      const outside = path.join(assetsDir, `outside-${randomUUID()}.png`);
+      await writeFile(outside, png);
+      await symlink(outside, path.join(dir, `${pngSha}.png`));
+    });
+    const gh = fakeGit(slug);
+    await expect(handleGithubSync(ctx, { projectId }, gh.client, assetsDir)).rejects.toThrow(
+      `asset ${pngSha}.png is not a regular file`,
+    );
+    expect((await rows(projectId)).every((r) => r.sha === null)).toBe(true);
+    expect(blobsSent(gh).some((b) => b.encoding === 'base64')).toBe(false);
   });
 
   it('fails without storing anything while GitHub is unreachable', async () => {
