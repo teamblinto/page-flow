@@ -88,6 +88,18 @@ crontab -e
 0 4 * * 0 /srv/page-flow/infra/backup/docker-prune.sh >> /srv/page-flow/logs/prune.log 2>&1
 ```
 
+**Container hardening check (P10.4, manual).** Run it after a change to `apps/worker/src/sandbox/docker.ts`, `compose.yaml` networks or the runtime/intake images, and before the first client project. It starts a dev container and two one-shot containers (kit build slot and `${INTAKE_IMAGE}`) through the worker's own `startDevContainer` and `runOneShot`. It checks each with `docker inspect` (non-root user, read-only rootfs, `CapDrop: ALL`, `no-new-privileges`, memory and PID limits, network `none` or the internal `projects` network, no env beyond what the worker sets and no secret-like names, with canary provider keys planted in its own env). It also runs a probe inside each container (uid, `CapEff`, `NoNewPrivs`, writing `/`, DNS and TCP to Postgres and the internet). A Postgres stand-in on a separate network, plus the compose `postgres` when it runs, must be unreachable from the dev container, and a positive control proves the stand-in answers from its own network. Env values are never printed. It needs the images built locally and Docker access (the deploy user, or `sudo`):
+
+```sh
+v=$(node -p "require('./infra/kits.json').current")
+docker build --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
+docker build -t page-flow-intake:latest infra/intake-image
+pnpm --filter @page-flow/worker build
+DOCKER_HOST=unix:///var/run/docker.sock node --env-file=.env.example apps/worker/dist/smoke/container-inspect.js
+```
+
+It ends with `container inspect: all checks passed` (exit 0) or lists each `FAIL` (exit 1). Without Docker access it prints `container inspect skipped` and exits 0. It removes everything it created. Paste its output into the PR.
+
 ## Layout
 
 ```
