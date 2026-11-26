@@ -12,6 +12,7 @@ import {
 import { env } from '../env.js';
 import { runOneShot } from '../sandbox/docker.js';
 import { rawHostPath } from './intake-parse.js';
+import { loadProject } from './project.js';
 import type { Ctx } from './run.js';
 
 const PROCESS_MEMORY = 512 * 1024 ** 2;
@@ -58,6 +59,7 @@ export async function handleAssetProcess(
   data: JobPayloads['asset-process'],
 ): Promise<void> {
   const { projectId, assetId } = assetProcessPayloadSchema.parse(data);
+  if (!(await loadProject(ctx, 'asset-process', projectId))) return;
   const [a] = await ctx.db
     .select({ id: assets.id, mime: assets.mime, path: assets.path, status: assets.status })
     .from(assets)

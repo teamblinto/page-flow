@@ -7,6 +7,7 @@ import { SLUG_REGEX, type JobPayloads } from '@page-flow/shared';
 import { env } from '../env.js';
 import { runOneShot } from '../sandbox/docker.js';
 import { materializeVersion } from '../workspace/materialize.js';
+import { loadProject } from './project.js';
 import type { Ctx } from './run.js';
 
 const BUILD_MEMORY = 1200 * 1024 ** 2;
@@ -35,6 +36,7 @@ export async function handlePreviewBuild(
   { projectId, versionId }: JobPayloads['preview-build'],
   jobId: string,
 ): Promise<void> {
+  if (!(await loadProject(ctx, 'preview-build', projectId))) return;
   const [row] = await ctx.db
     .select({ slug: projects.slug, kitVersion: projects.kitVersion, number: versions.number })
     .from(versions)

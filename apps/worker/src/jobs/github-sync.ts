@@ -4,6 +4,7 @@ import type { JobPayloads } from '@page-flow/shared';
 import { env } from '../env.js';
 import { githubFromEnv, type GithubClient } from '../github/client.js';
 import { readManifestAsset } from '../workspace/assets.js';
+import { loadProject } from './project.js';
 import type { Ctx } from './run.js';
 
 const TRAILER = /\n\nBuilder-Version: (\d+)$/;
@@ -27,6 +28,7 @@ export async function handleGithubSync(
     ctx.log.info({ projectId }, 'github-sync skipped: GitHub App not configured');
     return;
   }
+  if (!(await loadProject(ctx, 'github-sync', projectId))) return;
   const [repo] = await ctx.db
     .select()
     .from(githubRepos)

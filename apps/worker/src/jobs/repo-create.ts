@@ -3,6 +3,7 @@ import { githubRepos, projects } from '@page-flow/db';
 import { JOBS, type JobPayloads } from '@page-flow/shared';
 import { env } from '../env.js';
 import { GithubError, githubFromEnv, type GithubClient } from '../github/client.js';
+import { loadProject } from './project.js';
 import type { Ctx } from './run.js';
 
 type Repo = {
@@ -30,6 +31,7 @@ export async function handleRepoCreate(
     ctx.log.info({ projectId }, 'repo-create skipped: GitHub App not configured');
     return;
   }
+  if (!(await loadProject(ctx, 'repo-create', projectId))) return;
   const [project] = await ctx.db
     .select({ slug: projects.slug, repo: githubRepos.name })
     .from(projects)
