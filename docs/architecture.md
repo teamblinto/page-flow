@@ -299,6 +299,7 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 | D20 | How uploaded assets enter a version manifest                                              | Project owner (BinaryBeast007) | Before P3           | decided (2026-11-24, delegated) |
 | D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2           | decided (amended 2026-11-24)    |
 | D23 | P6.7 retry on another model: how the retry model is picked                                | Project owner (BinaryBeast007) | Before P6.7         | decided (2026-11-25)            |
+| D24 | Which assets go into a version (the callers of `createVersion({ assets })`)               | Project owner (BinaryBeast007) | Before P12          | open                            |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 

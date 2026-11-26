@@ -3,12 +3,14 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  assets,
   createDb,
   createVersion,
   projectState,
   projects,
   readVersionFiles,
   user,
+  VersionAssetError,
   versions,
 } from './index.js';
 
@@ -129,6 +131,105 @@ describe.skipIf(!url)('version helpers', () => {
       }),
     ).rejects.toThrow(/public\/assets\//);
     expect(await db.select().from(versions).where(eq(versions.projectId, projectId))).toEqual([]);
+  });
+
+  async function newAsset(
+    projectId: string,
+    over: Partial<typeof assets.$inferInsert> = {},
+  ): Promise<string> {
+    const processedHash = over.processedHash ?? randomUUID().replace(/-/g, '').padEnd(64, '0');
+    await db.insert(assets).values({
+      projectId,
+      hash: 'f'.repeat(64),
+      size: 3,
+      mime: 'image/png',
+      filename: 'logo.png',
+      path: `raw/${projectId}/x.png`,
+      status: 'ready',
+      processedMime: 'image/png',
+      ...over,
+      processedHash,
+    });
+    return processedHash;
+  }
+
+  describe('assets (D20)', () => {
+    it('adds public/assets/<processed_hash>.<ext> with the sha256 as its value', async () => {
+      const projectId = await newProject();
+      const png = await newAsset(projectId);
+      const jpg = await newAsset(projectId, { processedMime: 'image/jpeg' });
+      const v1 = await createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map([['src/App.tsx', 'x']]),
+        assets: [png, jpg],
+      });
+      const [row] = await db.select().from(versions).where(eq(versions.id, v1.id));
+      expect(row!.manifest).toMatchObject({
+        [`public/assets/${png}.png`]: png,
+        [`public/assets/${jpg}.jpg`]: jpg,
+      });
+      const read = await readVersionFiles(db, { projectId, versionId: v1.id });
+      expect(read.files).toEqual(new Map([['src/App.tsx', 'x']]));
+      expect(read.assets.sort()).toEqual(
+        [`public/assets/${png}.png`, `public/assets/${jpg}.jpg`].sort(),
+      );
+    });
+
+    it('carries an asset entry forward to the next version', async () => {
+      const projectId = await newProject();
+      const png = await newAsset(projectId);
+      await createVersion(db, { ...base, projectId, files: new Map([['a', '1']]), assets: [png] });
+      const v2 = await createVersion(db, { ...base, projectId, files: new Map([['a', '2']]) });
+      const [row] = await db.select().from(versions).where(eq(versions.id, v2.id));
+      expect(row!.manifest).toEqual({ a: expect.any(String), [`public/assets/${png}.png`]: png });
+
+      const v3 = await createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map(),
+        removed: [`public/assets/${png}.png`],
+      });
+      expect((await readVersionFiles(db, { projectId, versionId: v3.id })).assets).toEqual([]);
+    });
+
+    it.each([
+      ['another project', async (_projectId: string) => newAsset(await newProject())],
+      ['a pending asset', (projectId: string) => newAsset(projectId, { status: 'pending' })],
+      ['a failed asset', (projectId: string) => newAsset(projectId, { status: 'failed' })],
+      [
+        'a document with no processed hash',
+        async (projectId: string) => {
+          await db.insert(assets).values({
+            projectId,
+            hash: 'e'.repeat(64),
+            size: 3,
+            mime: 'application/pdf',
+            filename: 'brief.pdf',
+            path: `raw/${projectId}/e.pdf`,
+            status: 'ready',
+          });
+          return 'e'.repeat(64);
+        },
+      ],
+      ['an unknown hash', async () => 'a'.repeat(64)],
+      ['a malformed hash', async () => '../../etc/passwd'],
+    ])('refuses %s and writes nothing', async (_label, make) => {
+      const projectId = await newProject();
+      const hash = await make(projectId);
+      await expect(
+        createVersion(db, { ...base, projectId, files: new Map([['a', '1']]), assets: [hash] }),
+      ).rejects.toBeInstanceOf(VersionAssetError);
+      expect(await db.select().from(versions).where(eq(versions.projectId, projectId))).toEqual([]);
+    });
+
+    it('refuses a ready asset whose processed type has no image extension', async () => {
+      const projectId = await newProject();
+      const hash = await newAsset(projectId, { processedMime: 'image/svg+xml' });
+      await expect(
+        createVersion(db, { ...base, projectId, files: new Map(), assets: [hash] }),
+      ).rejects.toThrow(/not a ready image asset of this project/);
+    });
   });
 
   it('throws on a project mismatch', async () => {

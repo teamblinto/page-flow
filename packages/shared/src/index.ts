@@ -90,6 +90,19 @@ export type AssetProcessPayload = z.infer<typeof assetProcessPayloadSchema>;
 export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const;
 export type AssetStatus = (typeof ASSET_STATUSES)[number];
 
+/** Manifest folder for processed images (D20): `public/assets/<processed_hash>.<ext>`. */
+export const ASSETS_MANIFEST_PREFIX = 'public/assets/';
+/** The types `asset-process` may mark `ready` with a `processed_hash`, and the file extension of each (D20). */
+export const PROCESSED_IMAGE_EXT = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+} as const satisfies Record<string, string>;
+export type ProcessedImageMime = keyof typeof PROCESSED_IMAGE_EXT;
+/** sha256 hex, as `processed_hash` and every manifest value. */
+export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
 /** Body fields of `POST /api/projects/:id/runs` with `kind: 'intake'`; stored in `runs.input`. */
 export const intakeRunInputSchema = z
   .strictObject({
