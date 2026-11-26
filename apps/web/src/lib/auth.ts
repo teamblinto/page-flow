@@ -1,7 +1,7 @@
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { eq } from 'drizzle-orm';
-import { account, session, user, verification } from '@page-flow/db';
+import { account, audit, session, user, verification } from '@page-flow/db';
 import { getDb } from './db';
 import { env } from './env';
 
@@ -10,6 +10,17 @@ export function emailAllowed(rule: string, email: string): boolean {
   const r = rule.toLowerCase();
   const e = email.toLowerCase();
   return r.includes('@') ? e === r : e.endsWith(`@${r}`);
+}
+
+/** Records a sign-in refused by GOOGLE_WORKSPACE_DOMAIN. The address is never stored or logged. */
+async function refused(userId: string | null): Promise<false> {
+  console.warn('sign-in refused: account outside GOOGLE_WORKSPACE_DOMAIN');
+  await audit(getDb(), {
+    actorId: userId,
+    action: 'auth.sign_in_refused',
+    data: { reason: 'domain' },
+  });
+  return false;
 }
 
 function createAuth() {
@@ -36,7 +47,11 @@ function createAuth() {
       },
     },
     databaseHooks: {
-      user: { create: { before: async (u) => allowedEmail(u.email) } },
+      user: {
+        create: {
+          before: async (u) => allowedEmail(u.email) || (await refused(null)),
+        },
+      },
       session: {
         create: {
           before: async (s) => {
@@ -44,7 +59,11 @@ function createAuth() {
               .select({ email: user.email })
               .from(user)
               .where(eq(user.id, s.userId));
-            return !!row && allowedEmail(row.email);
+            return (!!row && allowedEmail(row.email)) || (await refused(s.userId));
+          },
+          // Every session starts with a sign-in; Better Auth creates one per successful OAuth callback.
+          after: async (s) => {
+            await audit(getDb(), { actorId: s.userId, action: 'auth.sign_in' });
           },
         },
       },
