@@ -49,14 +49,19 @@ function createAuth() {
         },
       },
     },
-    advanced: secure
-      ? {
-          // Better Auth only knows `__Secure-`; we name cookies `__Host-` ourselves and set the attributes it requires.
-          useSecureCookies: false,
-          cookiePrefix: '__Host-pf',
-          defaultCookieAttributes: { secure: true, path: '/', sameSite: 'lax', httpOnly: true },
-        }
-      : { cookiePrefix: 'pf' },
+    advanced: {
+      // Better Auth turns its Origin and CSRF checks off when NODE_ENV is `test`; keep them on everywhere.
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+      ...(secure
+        ? {
+            // Better Auth only knows `__Secure-`; we name cookies `__Host-` ourselves and set the attributes it requires.
+            useSecureCookies: false,
+            cookiePrefix: '__Host-pf',
+            defaultCookieAttributes: { secure: true, path: '/', sameSite: 'lax', httpOnly: true },
+          }
+        : { cookiePrefix: 'pf' }),
+    },
   });
 }
 
