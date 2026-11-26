@@ -1,10 +1,21 @@
 import { createHash } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import type { VersionSource } from '@page-flow/shared';
+import {
+  ASSETS_MANIFEST_PREFIX as ASSETS_PREFIX,
+  PROCESSED_IMAGE_EXT,
+  SHA256_HEX_RE,
+  type VersionSource,
+} from '@page-flow/shared';
 import type { Db } from './client.js';
-import { fileContents, projectState, projects, versions } from './schema.js';
+import { assets, fileContents, projectState, projects, versions } from './schema.js';
 
-const ASSETS_PREFIX = 'public/assets/';
+/** An `assets` entry of createVersion is not a `ready` image asset of the project. Fixed message, no hash. */
+export class VersionAssetError extends Error {
+  constructor() {
+    super('createVersion: an asset is not a ready image asset of this project');
+    this.name = 'VersionAssetError';
+  }
+}
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -17,6 +28,8 @@ export async function createVersion(
     source: VersionSource;
     summary: string;
     authorId: string | null;
+    /** `processed_hash` of `ready` image assets of this project, added as `public/assets/<hash>.<ext>` (D20). */
+    assets?: string[];
   },
 ): Promise<{ id: string; number: number }> {
   // Asset contents live in ASSETS_DIR, so text stored here would be dropped by readVersionFiles.
@@ -35,6 +48,32 @@ export async function createVersion(
       .where(eq(projects.id, opts.projectId))
       .for('update');
     if (!project) throw new Error(`project ${opts.projectId} not found`);
+
+    const assetEntries: Record<string, string> = {};
+    const wanted = [...new Set(opts.assets ?? [])];
+    const valid = wanted.filter((h) => SHA256_HEX_RE.test(h));
+    const found = valid.length
+      ? await tx
+          .select({ hash: assets.processedHash, mime: assets.processedMime })
+          .from(assets)
+          .where(
+            and(
+              eq(assets.projectId, opts.projectId),
+              eq(assets.status, 'ready'),
+              inArray(assets.processedHash, valid),
+            ),
+          )
+      : [];
+    const extByHash = new Map<string, string>();
+    for (const a of found) {
+      const ext = PROCESSED_IMAGE_EXT[a.mime as keyof typeof PROCESSED_IMAGE_EXT];
+      if (a.hash && ext) extByHash.set(a.hash, ext);
+    }
+    for (const h of wanted) {
+      const ext = extByHash.get(h);
+      if (!ext) throw new VersionAssetError();
+      assetEntries[`${ASSETS_PREFIX}${h}.${ext}`] = h;
+    }
 
     const rows = [...opts.files].map(([path, content]) => ({
       path,
@@ -56,6 +95,7 @@ export async function createVersion(
     const manifest: Record<string, string> = {
       ...parent?.manifest,
       ...Object.fromEntries(rows.map((r) => [r.path, r.hash])),
+      ...assetEntries,
     };
     for (const p of opts.removed ?? []) delete manifest[p];
 

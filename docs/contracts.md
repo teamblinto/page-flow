@@ -58,6 +58,10 @@ export const workspaceResetPayloadSchema; // z.object({ projectId: z.uuid() }); 
 export const assetProcessPayloadSchema;   // z.object({ projectId: z.uuid(), assetId: z.uuid() }); type AssetProcessPayload
 
 export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const; // type AssetStatus; only 'ready' is listed or served
+export const ASSETS_MANIFEST_PREFIX = 'public/assets/';                // manifest folder for processed images (D20)
+export const PROCESSED_IMAGE_EXT;  // { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }; type ProcessedImageMime
+                                   // the only processed_mime values that get a processed_hash, and the <ext> of public/assets/<hash>.<ext>
+export const SHA256_HEX_RE;        // /^[0-9a-f]{64}$/: processed_hash and every manifest value
 
 // Intake (D6, D15). All strict: unknown keys are rejected.
 export const intakeRunInputSchema; // type IntakeRunInput = { text?: string /* trimmed, ≤50_000 */; assetIds?: string[] /* uuid, max 20 */ }
@@ -152,10 +156,15 @@ export function removeMember(db, { projectSlug, email }, actor): Promise<void>; 
 //   member:remove  --project <slug> --email <email>
 //   --actor defaults to the OS user and is stored in audit_log.data.actor.
 // The only way to write a version (AI run, generate, restore). One tx: locks the project row, stores file_contents by
-// sha256, manifest = latest version's manifest + files − removed, parent = latest version, then sets
-// project_state.base_version_id and dirty = false. Throws if the project does not exist or a files key is under public/assets/.
+// sha256, manifest = latest version's manifest + files + assets − removed, parent = latest version, then sets
+// project_state.base_version_id and dirty = false. Throws, writing nothing, if the project does not exist, a files key is
+// under public/assets/ (text is never stored there), or an `assets` entry is not the processed_hash of a `ready` asset of
+// this project whose processed_mime is in PROCESSED_IMAGE_EXT (VersionAssetError, one fixed message for every case). Each `assets` hash adds
+// `public/assets/<hash>.<ext>` → `<hash>` (D20); entries already in the parent manifest carry forward until `removed`.
+// Which assets a caller passes is open (D24); no caller passes any yet.
+export class VersionAssetError extends Error {}
 export function createVersion(db, { projectId, files: Map<string, string>, removed?: string[], source: VersionSource,
-  summary: string, authorId: string | null }): Promise<{ id: string; number: number }>;
+  summary: string, authorId: string | null, assets?: string[] /* processed sha256s */ }): Promise<{ id: string; number: number }>;
 // Source files from file_contents; manifest paths under public/assets/ are returned in assets (contents live in ASSETS_DIR).
 // Throws if the version is not in that project or a manifest hash has no file_contents row.
 export function readVersionFiles(db, { projectId, versionId }): Promise<{ number: number; files: Map<string, string>; assets: string[] }>;
@@ -264,7 +273,7 @@ The `provider-smoke` job in `ci.yml` runs `apps/worker/dist/smoke/provider-smoke
 - Asset routes: `POST /api/projects/:id/assets` (member, multipart `file` fields) returns 201 `{ assets: [{ id, hash, mime, size, filename, status }] }` with `status: 'pending'`. `GET /api/projects/:id/assets` (member) returns `{ assets: [{ id, filename, mime, size, status }] }` with only `ready` assets, oldest first. The brief UI polls it until its uploads are processed.
 - Processing: the worker never writes through its own read-only `ASSETS_DIR` mount. The `process` container gets the raw file bound read-only, and its only writable mount is `${ASSETS_HOST_DIR}/processed/<projectId>/`, where it writes `<sha256>.<ext>`; the job fails the asset if that folder is missing. The worker then reads that file read-only, recomputes the sha256 and sniffs the type. On a hash mismatch or a type that is not an allowed image type it sets `failed`, otherwise `ready` with `processed_hash` and `processed_mime`.
 - Served bytes: `${ASSETS_DIR}/processed/<projectId>/<processed_hash>.<ext>` (ext from `processed_mime`), only for `ready` assets and only through authenticated routes. The path always comes from the DB, so a stray file in that folder is never served. No route serves asset bytes yet (Phase 5).
-- Versions: a manifest entry `public/assets/<processed_hash>.<ext>` maps to that same sha256 hex (the manifest is `{ path: sha256 hex }` for every file) and must name a `ready` asset of the same project. Materialisation copies those bytes from `${ASSETS_DIR}/processed/`. `createVersion` support is Phase 5; until then `materialize.ts` still reads the pre-D20 layout `${ASSETS_DIR}/<projectId>/<name>`.
+- Versions: a manifest entry `public/assets/<processed_hash>.<ext>` maps to that same sha256 hex (the manifest is `{ path: sha256 hex }` for every file) and must name a `ready` asset of the same project; `createVersion({ assets })` adds it and refuses anything else. Materialisation copies those bytes from `${ASSETS_DIR}/processed/`. Which assets a version gets is open (D24).
 - PDF and DOCX uploads: `asset-process` marks them `ready` after a magic-byte sniff in the worker (no container); `processed_hash` stays null, so they can be parsed but never served or put in a manifest. Only images get a `processed_hash`.
 - Preview builds: `${PREVIEWS_DIR}/<slug>/<versionNumber>/` and a `current` symlink to the latest.
 - Build directory: `${WORKSPACES_DIR}/.builds/<slug>/<versionNumber>-<jobId>/`, one per `preview-build` job, so a retry or a second worker never shares it. The job materialises the version there (never the live workspace), bind-mounts it at `/workspace` in the one-shot build container, copies `dist` out and removes the directory, on success or failure. The leading `.` keeps it clear of slugs. A project container may mount only `<slug>` or one of that slug's build directories.
