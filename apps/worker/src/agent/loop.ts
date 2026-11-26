@@ -1,6 +1,12 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { isStepCount, streamText, type LanguageModelUsage, type ModelMessage } from 'ai';
+import {
+  isStepCount,
+  streamText,
+  type LanguageModelUsage,
+  type ModelMessage,
+  type ToolSet,
+} from 'ai';
 import { and, desc, eq, lte, ne, sql } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { briefs, llmCalls, messages, runEvents, runs, type Db, type projects } from '@page-flow/db';
@@ -184,6 +190,46 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
   return prompt;
 }
 
+/** Every tool an edit run offers; nothing else ever reaches the model (no shell, no network). */
+export const EDIT_TOOL_NAMES = Object.freeze([
+  'add_section',
+  'create_file',
+  'edit_file',
+  'finish',
+  'get_catalog',
+  'get_component',
+  'list_assets',
+  'move_section',
+  'read_file',
+  'remove_section',
+  'run_checks',
+  'set_theme_tokens',
+  'update_props',
+] as const);
+
+/** The edit toolset. Throws if it ever differs from EDIT_TOOL_NAMES, so a new tool needs a reviewed change here. */
+export function editTools(opts: {
+  db: Db;
+  root: string;
+  emit: (e: RunEvent) => Promise<unknown>;
+  state: ToolState;
+  project: Pick<typeof projects.$inferSelect, 'id' | 'kitVersion'>;
+  check: Parameters<typeof createCheckTool>[0]['check'];
+}): ToolSet {
+  const { db, root, emit, state, project, check } = opts;
+  const tools: ToolSet = {
+    ...createFileTools({ root, emit, state }),
+    ...createStructuredTools({ root, emit, state, kitVersion: project.kitVersion }),
+    ...createReadTools({ db, projectId: project.id, kitVersion: project.kitVersion }),
+    ...createCheckTool({ check, emit }),
+  };
+  const names = Object.keys(tools).sort();
+  if (names.join() !== EDIT_TOOL_NAMES.join()) {
+    throw new Error(`edit toolset changed: ${names.join(', ')}`);
+  }
+  return tools;
+}
+
 export async function runEditAgent(opts: {
   db: Db;
   log: Logger;
@@ -227,32 +273,31 @@ export async function runEditAgent(opts: {
     model,
     instructions: SYSTEM_RULES,
     prompt: await buildContext(db, run, project, root),
-    tools: {
-      ...createFileTools({ root, emit, state }),
-      ...createStructuredTools({ root, emit, state, kitVersion: project.kitVersion }),
-      ...createReadTools({ db, projectId: project.id, kitVersion: project.kitVersion }),
-      ...createCheckTool({
-        // root is WORKSPACES_DIR/<slug>, so the build slot mounts the same live workspace.
-        // Imported lazily: the sandbox module builds its Docker client from env on load, which loop's importers (intake, plan) never need.
-        check: async () => {
-          // A pass covers only the edits made before the checks started.
-          const seen = state.codeEdits;
-          const result = await (
-            await import('../sandbox/checks.js')
-          ).runChecks(
-            { db },
-            { projectId: project.id, slug: project.slug, dir: project.slug, signal },
-          );
-          if (result.ok) state.checkedEdits = Math.max(state.checkedEdits, seen);
-          else {
-            failedChecks++;
-            checkErrors = result.errors;
-          }
-          return result;
-        },
-        emit,
-      }),
-    },
+    tools: editTools({
+      db,
+      root,
+      emit,
+      state,
+      project,
+      // root is WORKSPACES_DIR/<slug>, so the build slot mounts the same live workspace.
+      // Imported lazily: the sandbox module builds its Docker client from env on load, which loop's importers (intake, plan) never need.
+      check: async () => {
+        // A pass covers only the edits made before the checks started.
+        const seen = state.codeEdits;
+        const result = await (
+          await import('../sandbox/checks.js')
+        ).runChecks(
+          { db },
+          { projectId: project.id, slug: project.slug, dir: project.slug, signal },
+        );
+        if (result.ok) state.checkedEdits = Math.max(state.checkedEdits, seen);
+        else {
+          failedChecks++;
+          checkErrors = result.errors;
+        }
+        return result;
+      },
+    }),
     // Not hasToolCall('finish'): a finish refused for missing checks must not end the run.
     stopWhen: [
       isStepCount(maxSteps),

@@ -1,12 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { parse } from '@babel/parser';
 import type { ToolExecutionOptions, ToolSet } from 'ai';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunEvent } from '@page-flow/shared';
 import { AstEditError } from '../ast/index.js';
 import { createStructuredTools } from './structured-tools.js';
-import { createFileTools, type ToolState } from './tools.js';
+import { createFileTools, writeDenyReason, type ToolState } from './tools.js';
 
 vi.mock('../env.js', () => ({ env: {} }));
 vi.mock('../kit/catalog.js', async (orig) => ({
@@ -176,5 +177,97 @@ describe('free-form edits force run_checks before finish', () => {
   it('create_file counts as a free-form edit', async () => {
     await call(tools, 'create_file', { path: 'src/sections/custom/Faq.tsx', content: 'x' });
     expect(state.codeEdits).toBe(1);
+  });
+});
+
+// P10.3: the structured tools take no path from the model, but their fixed targets go through the
+// same guard as edit_file, so a planted symlink cannot redirect a write.
+describe('structured tools: path guard (P10.3)', () => {
+  const valid: [string, string, unknown][] = [
+    ['add_section', 'src/App.tsx', { component: 'Hero', props: { headline: 'New' } }],
+    ['update_props', 'src/App.tsx', { index: 0, component: 'Hero', set: { headline: 'X' } }],
+    ['remove_section', 'src/App.tsx', { index: 0, component: 'Hero' }],
+    ['move_section', 'src/App.tsx', { index: 0, component: 'Hero', to: 0 }],
+    ['set_theme_tokens', 'src/theme.css', { tokens: { color: { primary: '#000000' } } }],
+  ];
+
+  it.each(valid)('%s refuses a symlinked target and writes nothing', async (name, file, input) => {
+    const outside = path.join(base, `outside-${name}`);
+    await writeFile(outside, file.endsWith('.css') ? THEME : APP);
+    await rm(path.join(root, file));
+    await symlink(outside, path.join(root, file));
+    await expect(call(tools, name, input)).rejects.toThrow(/symlinks are not allowed/);
+    expect(await readFile(outside, 'utf8')).toBe(file.endsWith('.css') ? THEME : APP);
+    expect(state.changed.size).toBe(0);
+    expect(events.filter((e) => e.type === 'file_diff')).toEqual([]);
+  });
+
+  it.each(valid)(
+    '%s refuses when src/ is a symlink out of the workspace',
+    async (name, file, input) => {
+      const outsideDir = path.join(base, `outside-src-${name}`);
+      await mkdir(outsideDir, { recursive: true });
+      await writeFile(
+        path.join(outsideDir, path.basename(file)),
+        file.endsWith('.css') ? THEME : APP,
+      );
+      await rm(path.join(root, 'src'), { recursive: true });
+      await symlink(outsideDir, path.join(root, 'src'));
+      await expect(call(tools, name, input)).rejects.toThrow(/outside the workspace|symlinks/);
+      expect(await readFile(path.join(outsideDir, path.basename(file)), 'utf8')).toBe(
+        file.endsWith('.css') ? THEME : APP,
+      );
+      expect(state.changed.size).toBe(0);
+    },
+  );
+
+  it.each(valid)('%s writes only its fixed, allowed target', async (name, file, input) => {
+    await call(tools, name, input);
+    expect([...state.changed.keys()]).toEqual([file]);
+    expect(writeDenyReason(file)).toBeNull();
+  });
+
+  it.each([
+    '../../../etc/passwd',
+    'https://evil.example/x.js',
+    '/abs/Faq',
+    './sections/custom/../../../evil',
+    './sections/custom/Faq.tsx?x=1',
+    'node:child_process',
+    'data:text/javascript,alert(1)',
+    './sections/custom/sub/Faq',
+  ])('add_section refuses the import source %s', async (from) => {
+    await expect(
+      call(tools, 'add_section', { component: 'Faq', props: {}, from }),
+    ).rejects.toThrow();
+    expect(await read('src/App.tsx')).toBe(APP);
+    expect(state.changed.size).toBe(0);
+  });
+
+  it('writes injected copy as a string literal, never as markup', async () => {
+    const payload = `'}/><script>fetch("https://evil.example")</script><Hero headline={'`;
+    await call(tools, 'update_props', { index: 0, component: 'Hero', set: { cta: payload } });
+    const ast = parse(await read('src/App.tsx'), {
+      sourceType: 'module',
+      plugins: ['jsx', 'typescript'],
+    });
+    const names: string[] = [];
+    const walk = (n: unknown): void => {
+      if (!n || typeof n !== 'object') return;
+      const node = n as { type?: string; name?: { name?: string } };
+      if (node.type === 'JSXOpeningElement' && node.name?.name) names.push(node.name.name);
+      for (const v of Object.values(n)) walk(v);
+    };
+    walk(ast.program);
+    expect(names).toEqual(['Hero']);
+  });
+
+  it('set_theme_tokens refuses values that could break out of CSS', async () => {
+    for (const value of ['red; } body { display:none', 'url(https://evil)/*', 'x\n}']) {
+      await expect(
+        call(tools, 'set_theme_tokens', { tokens: { color: { primary: value } } }),
+      ).rejects.toThrow();
+    }
+    expect(await read('src/theme.css')).toBe(THEME);
   });
 });
