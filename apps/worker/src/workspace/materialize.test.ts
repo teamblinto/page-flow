@@ -1,12 +1,13 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database.
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { eq, TransactionRollbackError } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   acquireProjectLease,
+  assets,
   createDb,
   createVersion,
   projectState,
@@ -45,6 +46,8 @@ describe.skipIf(!url)('workspace materialiser', () => {
   } as unknown as Ctx;
   const userId = randomUUID();
   const assetBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x0d, 0x0a]);
+  const assetSha = createHash('sha256').update(assetBytes).digest('hex');
+  const assetPath = `public/assets/${assetSha}.png`;
   let base = '';
 
   async function newProject() {
@@ -57,14 +60,44 @@ describe.skipIf(!url)('workspace materialiser', () => {
     return { projectId: p!.id, slug };
   }
 
-  const version = (projectId: string, files: Record<string, string>) =>
+  const version = (projectId: string, files: Record<string, string>, withAssets: string[] = []) =>
     createVersion(db, {
       projectId,
       files: new Map(Object.entries(files)),
       source: 'ai_run',
       summary: 's',
       authorId: null,
+      assets: withAssets,
     });
+
+  /** A `ready` processed image row; the caller decides what lands on disk. */
+  const readyAsset = (projectId: string) =>
+    db.insert(assets).values({
+      projectId,
+      hash: 'f'.repeat(64),
+      size: assetBytes.length,
+      mime: 'image/png',
+      filename: 'logo.png',
+      path: `raw/${projectId}/x.png`,
+      status: 'ready',
+      processedHash: assetSha,
+      processedMime: 'image/png',
+    });
+  const processedDir = (projectId: string) => path.join(env.ASSETS_DIR, 'processed', projectId);
+
+  /** Version with one asset whose file on disk is whatever `place` writes. */
+  async function assetVersion(place: (dir: string) => Promise<void>) {
+    const { projectId, slug } = await newProject();
+    await readyAsset(projectId);
+    await mkdir(processedDir(projectId), { recursive: true });
+    await place(processedDir(projectId));
+    const v = await version(projectId, { 'src/a.ts': 'a' }, [assetSha]);
+    const parent = path.join(base, 'guard', slug);
+    const targetDir = path.join(parent, 'ws');
+    await mkdir(targetDir, { recursive: true });
+    await writeFile(path.join(targetDir, 'keep.txt'), 'keep');
+    return { projectId, slug, versionId: v.id, parent, targetDir };
+  }
 
   const workspace = (slug: string) => path.join(env.WORKSPACES_DIR, slug);
 
@@ -76,7 +109,7 @@ describe.skipIf(!url)('workspace materialiser', () => {
     });
     await mkdir(env.WORKSPACES_DIR);
     await mkdir(env.ASSETS_DIR);
-    await writeFile(path.join(env.ASSETS_DIR, 'abc.png'), 'decoy outside any project');
+    await writeFile(path.join(env.ASSETS_DIR, `${assetSha}.png`), 'decoy outside any project');
     await db.insert(user).values({ id: userId, name: 'Owner', email: `${userId}@example.com` });
   });
 
@@ -85,54 +118,60 @@ describe.skipIf(!url)('workspace materialiser', () => {
     await rm(base, { recursive: true, force: true });
   });
 
-  const withAsset = async (versionId: string) => {
-    const [row] = await db.select().from(versions).where(eq(versions.id, versionId));
-    await db
-      .update(versions)
-      .set({ manifest: { ...row!.manifest, 'public/assets/abc.png': 'abc' } })
-      .where(eq(versions.id, versionId));
-  };
-
   it('round-trips a version byte for byte, assets included', async () => {
     const { projectId, slug } = await newProject();
-    await mkdir(path.join(env.ASSETS_DIR, projectId));
-    await writeFile(path.join(env.ASSETS_DIR, projectId, 'abc.png'), assetBytes);
+    await readyAsset(projectId);
+    await mkdir(processedDir(projectId), { recursive: true });
+    await writeFile(path.join(processedDir(projectId), `${assetSha}.png`), assetBytes);
     const files = {
       'index.html': '<!doctype html>\n<div id="root"></div>\n',
       'src/App.tsx': 'export default () => <h1>Grüße · 你好 · 🚀</h1>;\r\n',
       'src/sections/custom/Deep.tsx': '',
     };
-    const v = await version(projectId, files);
-    await withAsset(v.id);
+    const v = await version(projectId, files, [assetSha]);
 
     const targetDir = path.join(base, 'out', slug);
     await materializeVersion(ctx, { projectId, slug, versionId: v.id, targetDir });
 
-    expect(await listFiles(targetDir)).toEqual(
-      [...Object.keys(files), 'public/assets/abc.png'].sort(),
-    );
+    expect(await listFiles(targetDir)).toEqual([...Object.keys(files), assetPath].sort());
     for (const [p, content] of Object.entries(files)) {
       expect((await readFile(path.join(targetDir, p))).equals(Buffer.from(content))).toBe(true);
     }
-    expect((await readFile(path.join(targetDir, 'public/assets/abc.png'))).equals(assetBytes)).toBe(
-      true,
-    );
+    expect((await readFile(path.join(targetDir, assetPath))).equals(assetBytes)).toBe(true);
     expect(await readdir(path.join(base, 'out'))).toEqual([slug]);
   });
 
-  it("never reads another project's assets", async () => {
+  it("never reads another project's assets or the pre-D20 layout", async () => {
+    const t = await assetVersion(async () => {});
     const { projectId: owner } = await newProject();
-    await mkdir(path.join(env.ASSETS_DIR, owner));
-    await writeFile(path.join(env.ASSETS_DIR, owner, 'abc.png'), assetBytes);
-    const { projectId, slug } = await newProject();
-    const v = await version(projectId, { 'src/a.ts': 'a' });
-    await withAsset(v.id);
+    await mkdir(processedDir(owner), { recursive: true });
+    await writeFile(path.join(processedDir(owner), `${assetSha}.png`), assetBytes);
+    await mkdir(path.join(env.ASSETS_DIR, t.projectId), { recursive: true });
+    await writeFile(path.join(env.ASSETS_DIR, t.projectId, `${assetSha}.png`), assetBytes);
 
-    const targetDir = path.join(base, 'foreign', slug);
-    await expect(
-      materializeVersion(ctx, { projectId, slug, versionId: v.id, targetDir }),
-    ).rejects.toThrow(/ENOENT/);
-    expect(await readdir(path.join(base, 'foreign'))).toEqual([]);
+    await expect(materializeVersion(ctx, t)).rejects.toThrow(`asset ${assetSha}.png is missing`);
+    expect(await listFiles(t.parent)).toEqual(['ws/keep.txt']);
+  });
+
+  it('refuses a swapped asset file and leaves the target untouched', async () => {
+    const t = await assetVersion((dir) =>
+      writeFile(path.join(dir, `${assetSha}.png`), 'CLIENT-SECRET swapped in'),
+    );
+    const err = await materializeVersion(ctx, t).catch((e: Error) => e);
+    expect((err as Error).message).toBe(`asset ${assetSha}.png does not match its manifest hash`);
+    expect(await listFiles(t.parent)).toEqual(['ws/keep.txt']);
+  });
+
+  it('refuses a symlinked asset and leaves the target untouched', async () => {
+    const t = await assetVersion(async (dir) => {
+      const outside = path.join(base, `outside-${randomUUID()}.png`);
+      await writeFile(outside, assetBytes);
+      await symlink(outside, path.join(dir, `${assetSha}.png`));
+    });
+    await expect(materializeVersion(ctx, t)).rejects.toThrow(
+      `asset ${assetSha}.png is not a regular file`,
+    );
+    expect(await listFiles(t.parent)).toEqual(['ws/keep.txt']);
   });
 
   it.each(['src/../../evil.ts', 'src/./a.ts', 'public/assets/../../../evil.png'])(

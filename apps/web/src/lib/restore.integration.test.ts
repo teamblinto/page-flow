@@ -4,6 +4,7 @@ import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   acquireProjectLease,
+  assets,
   createDb,
   createVersion,
   projectState,
@@ -109,28 +110,89 @@ describe.skipIf(!url)('restoreVersion', () => {
     await releaseProjectLease(db, { projectId, writer });
   });
 
-  it('refuses a restore whose target has an asset the latest version lacks', async () => {
-    const [p] = await db
-      .insert(projects)
-      .values({ slug: `a-${userId.slice(0, 8)}`, name: 'A', ownerId: userId, kitVersion: '0.0.0' })
-      .returning();
-    const pid = p!.id;
-    await db.insert(projectState).values({ projectId: pid });
-    const base = { projectId: pid, authorId: userId, summary: 's', source: 'generate' } as const;
-    const v1 = await createVersion(db, { ...base, files: new Map([['x.ts', 'x']]) });
-    // createVersion cannot add assets yet (open owner gap), so put one in v1's manifest directly.
-    const [row] = await db.select().from(versions).where(eq(versions.id, v1.id));
-    await db
-      .update(versions)
-      .set({ manifest: { ...row!.manifest, 'public/assets/abc.png': 'abc' } })
-      .where(eq(versions.id, v1.id));
-    await createVersion(db, { ...base, files: new Map(), removed: ['public/assets/abc.png'] });
+  describe('assets (D20)', () => {
+    const sha = (c: string) => c.repeat(64);
+    async function assetProject() {
+      const [p] = await db
+        .insert(projects)
+        .values({
+          slug: `a-${randomUUID().slice(0, 8)}`,
+          name: 'A',
+          ownerId: userId,
+          kitVersion: '0.0.0',
+        })
+        .returning();
+      const pid = p!.id;
+      await db.insert(projectState).values({ projectId: pid });
+      for (const c of ['a', 'b']) {
+        await db.insert(assets).values({
+          projectId: pid,
+          hash: sha('f'),
+          size: 1,
+          mime: 'image/png',
+          filename: `${c}.png`,
+          path: `raw/${pid}/${c}.png`,
+          status: 'ready',
+          processedHash: sha(c),
+          processedMime: 'image/png',
+        });
+      }
+      const base = { projectId: pid, authorId: userId, summary: 's', source: 'ai_run' } as const;
+      return { pid, base };
+    }
+    const manifestOf = async (id: string) =>
+      (await db.select().from(versions).where(eq(versions.id, id)))[0]!.manifest;
 
-    await expect(restoreVersion(db, { projectId: pid, number: 1, userId })).rejects.toMatchObject({
-      status: 409,
-      code: 'restore_assets_missing',
+    it('restores exactly the target manifest: re-adds its assets, drops newer ones', async () => {
+      const { pid, base } = await assetProject();
+      const v1 = await createVersion(db, {
+        ...base,
+        files: new Map([['x.ts', 'x']]),
+        assets: [sha('a')],
+      });
+      await createVersion(db, {
+        ...base,
+        files: new Map([['y.ts', 'y']]),
+        removed: [`public/assets/${sha('a')}.png`],
+        assets: [sha('b')],
+      });
+
+      const v3 = await restoreVersion(db, { projectId: pid, number: 1, userId });
+      expect(await manifestOf(v3.id)).toEqual(await manifestOf(v1.id));
     });
-    const rows = await db.select().from(versions).where(eq(versions.projectId, pid));
-    expect(rows).toHaveLength(2);
+
+    it('returns 409 restore_assets_missing when a target asset is no longer ready', async () => {
+      const { pid, base } = await assetProject();
+      await createVersion(db, { ...base, files: new Map([['x.ts', 'x']]), assets: [sha('a')] });
+      await createVersion(db, {
+        ...base,
+        files: new Map(),
+        removed: [`public/assets/${sha('a')}.png`],
+      });
+      await db
+        .update(assets)
+        .set({ status: 'failed' })
+        .where(eq(assets.processedHash, sha('a')));
+
+      await expect(restoreVersion(db, { projectId: pid, number: 1, userId })).rejects.toMatchObject(
+        { status: 409, code: 'restore_assets_missing' },
+      );
+      expect(await db.select().from(versions).where(eq(versions.projectId, pid))).toHaveLength(2);
+    });
+
+    it('returns 409 restore_assets_missing for a pre-D20 manifest entry', async () => {
+      const { pid, base } = await assetProject();
+      const v1 = await createVersion(db, { ...base, files: new Map([['x.ts', 'x']]) });
+      await db
+        .update(versions)
+        .set({ manifest: { ...(await manifestOf(v1.id)), 'public/assets/abc.png': 'abc' } })
+        .where(eq(versions.id, v1.id));
+      await createVersion(db, { ...base, files: new Map(), removed: ['public/assets/abc.png'] });
+
+      await expect(restoreVersion(db, { projectId: pid, number: 1, userId })).rejects.toMatchObject(
+        { status: 409, code: 'restore_assets_missing' },
+      );
+      expect(await db.select().from(versions).where(eq(versions.projectId, pid))).toHaveLength(2);
+    });
   });
 });
