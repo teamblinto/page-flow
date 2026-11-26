@@ -43,6 +43,31 @@ describe('buildModel', () => {
     );
   });
 
+  // D25: OpenAI keeps Responses API data by default; every call this worker makes opts out.
+  it('sends store: false on every OpenAI Responses call', async () => {
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { message: 'stop', type: 'invalid_request' } }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    const model = buildModel({ provider: 'openai', modelId: 'gpt-x' }, 'coder');
+    await generateText({ model, prompt: 'hi', maxRetries: 0 }).catch(() => undefined);
+    // A caller's own provider options do not drop it.
+    await generateText({
+      model,
+      prompt: 'hi',
+      maxRetries: 0,
+      providerOptions: { openai: { parallelToolCalls: false } },
+    }).catch(() => undefined);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetch.mock.calls as unknown as [string, RequestInit][]) {
+      expect(JSON.parse(String(init.body))).toMatchObject({ model: 'gpt-x', store: false });
+    }
+  });
+
   it('retries the same provider and model and keeps the key out of the error', async () => {
     const fetch = vi.fn(
       async () =>

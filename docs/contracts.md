@@ -53,6 +53,9 @@ export const JOBS = {
   prune: 'prune',                  // cron daily, {} — worker; deletes run_events and preview builds older than 30 days (D12, D17)
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
+// Every job whose payload has projectId (sandbox-start, preview-build, github-sync, repo-create, workspace-reset,
+// asset-process) loads the project first (loadProject in apps/worker/src/jobs/project.ts) and returns without a retry,
+// logging only the id, when the id is not a uuid or the project is gone. `run` loads its run, then the project.
 export type JobPayloads; // { 'run': { runId: string }; 'sandbox-start': { projectId: string }; ... } keyed by JOBS values
 export const workspaceResetPayloadSchema; // z.object({ projectId: z.uuid() }); the worker parses the job data with it
 export const assetProcessPayloadSchema;   // z.object({ projectId: z.uuid(), assetId: z.uuid() }); type AssetProcessPayload
@@ -244,8 +247,12 @@ De-duplication: one message lists every problem not sent in the last hour (re-no
 | `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                     |
 | `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                        |
 | `PORT`                                                  | web 3000, gateway 8080        |                                                                                 |
+| `POSTGRES_PASSWORD`                                     | postgres only                 | the password inside `DATABASE_URL`                                              |
+| `CF_API_TOKEN`                                          | caddy only                    | Cloudflare Zone:DNS:Edit token for the wildcard certificates                    |
 
 Each app parses its own env with Zod at startup and fails fast. A variable is required unless marked optional or given a default (web parses on first use, so `next build` needs none). `migrate` reads only `DATABASE_URL`.
+
+Secrets and who may hold them are enforced by `infra/check-compose-secrets.mjs` (CI, P10.5): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GOOGLE_CHAT_WEBHOOK_URL` only in the worker; `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_SECRET` and `GITHUB_WEBHOOK_SECRET` only in web; `PREVIEW_TOKEN_SECRET` only in web and the gateway; `DATABASE_URL` only in web, worker, gateway and migrate; `POSTGRES_PASSWORD` only in postgres; `CF_API_TOKEN` only in caddy; `NPM_TOKEN` in no service env, only as the worker image's build secret. Any other variable whose name looks like a secret fails the check until it is added here and to the script. No service uses `env_file`, a build arg secret or a runtime secret mount.
 
 `NPM_TOKEN` is not runtime env: it is a BuildKit secret (`deploy.yml`, compose `secrets`) used only to fetch non-fixture kit versions from GitHub Packages when building the worker and `lp-runtime` images.
 
@@ -260,7 +267,7 @@ Each app parses its own env with Zod at startup and fails fast. A variable is re
 | `deepseek`           | none yet            |                     | no package installed: refused for `vision` (no image input), otherwise as unknown |
 | anything else        |                     |                     | refused with `unknown provider: <provider>`                                       |
 
-A key is checked only when its provider is resolved. Errors name the missing variable, never a key value. A run keeps one model: the SDK's retries (`maxRetries`) repeat the same provider and model, and nothing falls back to another provider.
+OpenAI models are wrapped so every Responses API request sends `store: false` (D25). A key is checked only when its provider is resolved. Errors name the missing variable, never a key value. A run keeps one model: the SDK's retries (`maxRetries`) repeat the same provider and model, and nothing falls back to another provider.
 
 ### Provider smoke test in CI (P9a.2)
 

@@ -1,6 +1,11 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
-import type { LanguageModel, LanguageModelUsage } from 'ai';
+import {
+  defaultSettingsMiddleware,
+  wrapLanguageModel,
+  type LanguageModel,
+  type LanguageModelUsage,
+} from 'ai';
 import { eq } from 'drizzle-orm';
 import { aiModels, modelRoles, type Db } from '@page-flow/db';
 import type { ModelRole } from '@page-flow/shared';
@@ -28,7 +33,13 @@ export function buildModel(
       return createAnthropic({ apiKey: env.ANTHROPIC_API_KEY })(record.modelId);
     case 'openai':
       if (!env.OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not set');
-      return createOpenAI({ apiKey: env.OPENAI_API_KEY }).responses(record.modelId);
+      // D25: OpenAI stores Responses API requests by default; client material must not stay there.
+      return wrapLanguageModel({
+        model: createOpenAI({ apiKey: env.OPENAI_API_KEY }).responses(record.modelId),
+        middleware: defaultSettingsMiddleware({
+          settings: { providerOptions: { openai: { store: false } } },
+        }),
+      });
     default:
       throw new Error(`unknown provider: ${record.provider}`);
   }

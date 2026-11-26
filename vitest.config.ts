@@ -9,7 +9,7 @@ export default defineConfig({
     ],
   },
   test: {
-    include: ['**/src/**/*.test.ts'],
+    include: ['**/src/**/*.test.ts', 'infra/*.test.mjs'],
     exclude: ['**/node_modules/**', '**/dist/**'],
   },
 });

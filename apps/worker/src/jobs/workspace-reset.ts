@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm';
-import { acquireProjectLease, projects, releaseProjectLease } from '@page-flow/db';
+import { acquireProjectLease, releaseProjectLease } from '@page-flow/db';
 import { workspaceResetPayloadSchema } from '@page-flow/shared';
 import { resetWorkspace } from '../workspace/materialize.js';
+import { loadProject } from './project.js';
 import type { Ctx } from './run.js';
 
 const RESET_LEASE_MS = 5 * 60_000;
@@ -24,14 +24,8 @@ export async function resetUnderLease(
 
 export async function handleWorkspaceReset(ctx: Ctx, data: unknown, jobId: string): Promise<void> {
   const { projectId } = workspaceResetPayloadSchema.parse(data);
-  const [project] = await ctx.db
-    .select({ slug: projects.slug })
-    .from(projects)
-    .where(eq(projects.id, projectId));
-  if (!project) {
-    ctx.log.warn({ projectId }, 'workspace-reset: project not found');
-    return;
-  }
+  const project = await loadProject(ctx, 'workspace-reset', projectId);
+  if (!project) return;
   if (!(await resetUnderLease(ctx, { projectId, slug: project.slug, writer: `reset:${jobId}` }))) {
     throw new Error(`project ${projectId} is busy; workspace-reset will retry`);
   }
