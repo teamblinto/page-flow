@@ -146,7 +146,11 @@ const CSS_AT_RULES = new Set([
  * `tailwindcss` or a relative `.css` file. Any file: no `@plugin`/`@config` text, as defence in depth.
  */
 export function contentDenyReason(rel: string, content: string): string | null {
-  if (/@(plugin|config)\b/i.test(content)) return '@plugin and @config are not allowed';
+  // Defence in depth only: each dev server's own network is what contains code that slips past (P10.7 F4).
+  const plain = content.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '').replaceAll('\\', '');
+  if (/@\s*(plugin|config)/i.test(plain)) return '@plugin and @config are not allowed';
+  // Vite and @tailwindcss/vite compile any module requested with one of these queries as CSS (re-review R3).
+  if (/lang\.css|index=\d+\.css/i.test(content)) return 'CSS query imports are not allowed';
   if (!rel.toLowerCase().endsWith('.css')) return null;
   if (content.includes('\\')) return 'backslash escapes are not allowed in CSS';
   // One pass, so a "/*" inside a string or a quote inside a comment is read the way a CSS parser reads it.

@@ -8,6 +8,9 @@ const fake = vi.hoisted(() => ({
   createContainer: vi.fn(),
   getContainer: vi.fn(),
   listContainers: vi.fn(),
+  listNetworks: vi.fn(),
+  createNetwork: vi.fn(),
+  getNetwork: vi.fn(),
   // Test frames carry a 1-byte channel prefix (1 stdout, 2 stderr) instead of Docker's 8-byte header.
   modem: {
     demuxStream: (
@@ -23,6 +26,9 @@ vi.mock('dockerode', () => ({
     createContainer = fake.createContainer;
     getContainer = fake.getContainer;
     listContainers = fake.listContainers;
+    listNetworks = fake.listNetworks;
+    createNetwork = fake.createNetwork;
+    getNetwork = fake.getNetwork;
     modem = fake.modem;
   },
 }));
@@ -33,7 +39,6 @@ vi.mock('../env.js', () => ({
     KITS_DIR: fileURLToPath(new URL('../kit/test-kits', import.meta.url)),
     LP_RUNTIME_IMAGE: 'lp-runtime',
     WORKSPACES_HOST_DIR: '/srv/workspaces',
-    PROJECTS_NETWORK: 'projects',
     MAX_DEV_CONTAINERS: 2,
   },
 }));
@@ -75,10 +80,44 @@ describe('kit version and image', () => {
     remove: vi.fn(async () => undefined),
   };
 
+  const net = {
+    inspect: vi.fn(async () => ({ Internal: true, Containers: {} as Record<string, unknown> })),
+    connect: vi.fn(async () => undefined),
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     fake.createContainer.mockResolvedValue(container);
     fake.getContainer.mockReturnValue({ inspect: async () => Promise.reject(new Error('404')) });
+    fake.getNetwork.mockReturnValue(net);
+    fake.listContainers.mockResolvedValue([{ Id: 'gateway-id' }]);
+    fake.createNetwork.mockResolvedValue({});
+  });
+
+  it('puts each dev container on its own internal network that only the gateway joins (P10.7 F4)', async () => {
+    net.inspect.mockRejectedValueOnce(Object.assign(new Error('nf'), { statusCode: 404 }));
+    await startDevContainer({ id: randomUUID(), slug: 'shop', kitVersion: '0.0.0-fixture' });
+    expect(fake.createNetwork).toHaveBeenCalledWith(
+      expect.objectContaining({ Name: 'pf-dev-shop', Internal: true }),
+    );
+    expect(fake.listContainers).toHaveBeenCalledWith({
+      filters: {
+        label: [
+          'com.docker.compose.project=page-flow',
+          'com.docker.compose.service=preview-gateway',
+        ],
+      },
+    });
+    expect(net.connect).toHaveBeenCalledWith({ Container: 'gateway-id' });
+    expect(fake.createContainer.mock.calls[0]![0].HostConfig.NetworkMode).toBe('pf-dev-shop');
+  });
+
+  it('refuses a dev network of that name that is not internal', async () => {
+    net.inspect.mockResolvedValueOnce({ Internal: false, Containers: {} });
+    await expect(
+      startDevContainer({ id: randomUUID(), slug: 'shop', kitVersion: '0.0.0-fixture' }),
+    ).rejects.toThrow(/not internal/);
+    expect(fake.createContainer).not.toHaveBeenCalled();
   });
 
   const oneShot = (kitVersion: string) =>
@@ -303,6 +342,7 @@ describe('syncDevContainers', () => {
   it('removes dev containers that still mount the workspace writable (P10.7)', async () => {
     const remove = vi.fn(async () => undefined);
     fake.getContainer.mockReturnValue({ remove });
+    fake.listNetworks.mockResolvedValue([]);
     fake.listContainers.mockResolvedValue([
       {
         Id: 'old',
@@ -321,5 +361,26 @@ describe('syncDevContainers', () => {
     expect(fake.getContainer).toHaveBeenCalledTimes(1);
     expect(fake.getContainer).toHaveBeenCalledWith('old');
     expect(remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  it('removes dev networks whose container is gone', async () => {
+    fake.listContainers.mockResolvedValue([
+      { Id: 'a', State: 'running', Labels: { 'page-flow.slug': 'live' }, Mounts: [] },
+    ]);
+    fake.listNetworks.mockResolvedValue([
+      { Labels: { 'page-flow.slug': 'live' } },
+      { Labels: { 'page-flow.slug': 'gone' } },
+    ]);
+    const gone = {
+      inspect: vi.fn(async () => ({ Internal: true, Containers: { gw: {} } })),
+      disconnect: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
+    };
+    fake.getNetwork.mockReturnValue(gone);
+    await syncDevContainers();
+    expect(fake.getNetwork).toHaveBeenCalledTimes(1);
+    expect(fake.getNetwork).toHaveBeenCalledWith('pf-dev-gone');
+    expect(gone.disconnect).toHaveBeenCalledWith({ Container: 'gw', Force: true });
+    expect(gone.remove).toHaveBeenCalled();
   });
 });

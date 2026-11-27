@@ -18,7 +18,7 @@ const good = (): Inspected => ({
     CapDrop: ['ALL'],
     CapAdd: null,
     SecurityOpt: ['no-new-privileges'],
-    NetworkMode: 'page-flow_projects',
+    NetworkMode: 'pf-dev-acme',
     Memory: 512 * 1024 ** 2,
     MemorySwap: 512 * 1024 ** 2,
     PidsLimit: 256,
@@ -26,7 +26,7 @@ const good = (): Inspected => ({
   },
 });
 const want = {
-  networks: ['page-flow_projects'],
+  networks: ['pf-dev-acme'],
   env: ['HOME=/tmp', 'CI=1'],
   workspace: 'ro' as const,
 };

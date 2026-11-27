@@ -21,7 +21,7 @@ export type Inspected = {
 };
 
 export type Expectation = {
-  /** Allowed NetworkMode values, e.g. ['none'] or ['page-flow_projects']. */
+  /** Allowed NetworkMode values, e.g. ['none'] or ['pf-dev-acme']. */
   networks: string[];
   /** Env the worker sets, beyond the image's own Env. Anything else fails. */
   env: string[];
@@ -34,6 +34,8 @@ export type Probe = {
   capEff: string;
   noNewPrivs: string;
   rootWrite: string;
+  /** Absent in probes from before P10.7. */
+  workspaceWrite?: string;
   dns: string;
   tcp: Record<string, string>;
 };
@@ -84,6 +86,8 @@ export function checkProbe(p: Probe): string[] {
   if (!/^0+$/.test(p.capEff)) f.push(`effective capabilities ${p.capEff}`);
   if (p.noNewPrivs !== '1') f.push('NoNewPrivs is not 1');
   if (p.rootWrite === 'ok') f.push('could write to /');
+  if (p.workspaceWrite === 'ok')
+    f.push('could write to /workspace (the live workspace is read-only)');
   if (p.dns === 'resolved') f.push('resolved an internet name');
   for (const [target, result] of Object.entries(p.tcp)) {
     if (result === 'open') f.push(`reached ${target}`);
@@ -106,11 +110,13 @@ const tcp = (host, port) => new Promise((r) => {
   const field = (k) => (new RegExp('^' + k + ':\\\\s*(\\\\S+)', 'm').exec(st) || [])[1] || '';
   let rootWrite = 'ok';
   try { fs.writeFileSync('/pf-probe', 'x'); } catch (e) { rootWrite = e.code || 'error'; }
+  let workspaceWrite = 'ok';
+  try { fs.writeFileSync('/workspace/.pf-probe', 'x'); fs.unlinkSync('/workspace/.pf-probe'); } catch (e) { workspaceWrite = e.code || 'error'; }
   const dnsResult = await dns.lookup('example.com').then(() => 'resolved', (e) => e.code || 'error');
   const tcpOut = {};
   for (const [k, [h, p]] of Object.entries(${JSON.stringify(targets)})) tcpOut[k] = await tcp(h, p);
   console.log('PFPROBE' + JSON.stringify({ uid: process.getuid(), capEff: field('CapEff'),
-    noNewPrivs: field('NoNewPrivs'), rootWrite, dns: dnsResult, tcp: tcpOut }));
+    noNewPrivs: field('NoNewPrivs'), rootWrite, workspaceWrite, dns: dnsResult, tcp: tcpOut }));
 })();`;
 }
 

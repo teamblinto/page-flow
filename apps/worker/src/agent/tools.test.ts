@@ -255,6 +255,16 @@ describe('contentDenyReason', () => {
     expect(contentDenyReason('src/App.tsx', "const a = '@config x';")).not.toBeNull();
   });
 
+  // Re-review R3: a .ts file compiled as CSS through a Vite query, with a comment inside the at-rule name.
+  it('refuses the .ts-as-CSS chain', () => {
+    expect(contentDenyReason('src/sections/custom/s.ts', '@plu/**/gin "./p.ts";')).not.toBeNull();
+    expect(contentDenyReason('src/sections/custom/s.ts', '@plu\\gin "./p.ts";')).not.toBeNull();
+    expect(
+      contentDenyReason('src/main.tsx', "import './sections/custom/s.ts?x&lang.css';"),
+    ).not.toBeNull();
+    expect(contentDenyReason('src/main.tsx', "import './a.ts?index=0.css';")).not.toBeNull();
+  });
+
   it('allows other code', () => {
     expect(contentDenyReason('src/App.tsx', 'export default () => <p>@hello</p>;')).toBeNull();
   });
