@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import {
   ASSETS_MANIFEST_PREFIX as ASSETS_PREFIX,
+  assetRefs,
   PROCESSED_IMAGE_EXT,
   SHA256_HEX_RE,
   type VersionSource,
@@ -30,6 +31,12 @@ export async function createVersion(
     authorId: string | null;
     /** `processed_hash` of `ready` image assets of this project, added as `public/assets/<hash>.<ext>` (D20). */
     assets?: string[];
+    /**
+     * D24: the version's `public/assets/` entries become exactly the images its source files reference
+     * (`assetRefs` over the new manifest's sources). Each must be a `ready` image of this project with that
+     * extension, else VersionAssetError. Not combined with `assets`.
+     */
+    assetsFromSources?: boolean;
   },
 ): Promise<{ id: string; number: number }> {
   // Asset contents live in ASSETS_DIR, so text stored here would be dropped by readVersionFiles.
@@ -49,9 +56,25 @@ export async function createVersion(
       .for('update');
     if (!project) throw new Error(`project ${opts.projectId} not found`);
 
-    const assetEntries: Record<string, string> = {};
-    const wanted = [...new Set(opts.assets ?? [])];
-    const valid = wanted.filter((h) => SHA256_HEX_RE.test(h));
+    const [parent] = await tx
+      .select({ id: versions.id, number: versions.number, manifest: versions.manifest })
+      .from(versions)
+      .where(eq(versions.projectId, opts.projectId))
+      .orderBy(desc(versions.number))
+      .limit(1);
+
+    // [hash, ext | null]: ext is checked against the asset's processed_mime when the caller named one.
+    let wanted: [string, string | null][];
+    if (opts.assetsFromSources) {
+      if (opts.assets) throw new Error('createVersion: pass assets or assetsFromSources, not both');
+      const sources = await newManifestSources(tx, opts.projectId, parent?.manifest ?? {}, opts);
+      wanted = sources.flatMap((text) =>
+        assetRefs(text).map((r) => [r.hash, r.ext] as [string, string]),
+      );
+    } else {
+      wanted = [...new Set(opts.assets ?? [])].map((h) => [h, null]);
+    }
+    const valid = [...new Set(wanted.map(([h]) => h).filter((h) => SHA256_HEX_RE.test(h)))];
     const found = valid.length
       ? await tx
           .select({ hash: assets.processedHash, mime: assets.processedMime })
@@ -69,9 +92,10 @@ export async function createVersion(
       const ext = PROCESSED_IMAGE_EXT[a.mime as keyof typeof PROCESSED_IMAGE_EXT];
       if (a.hash && ext) extByHash.set(a.hash, ext);
     }
-    for (const h of wanted) {
+    const assetEntries: Record<string, string> = {};
+    for (const [h, refExt] of wanted) {
       const ext = extByHash.get(h);
-      if (!ext) throw new VersionAssetError();
+      if (!ext || (refExt !== null && refExt !== ext)) throw new VersionAssetError();
       assetEntries[`${ASSETS_PREFIX}${h}.${ext}`] = h;
     }
 
@@ -86,14 +110,12 @@ export async function createVersion(
         .values(rows.map(({ hash, content }) => ({ projectId: opts.projectId, hash, content })))
         .onConflictDoNothing();
     }
-    const [parent] = await tx
-      .select({ id: versions.id, number: versions.number, manifest: versions.manifest })
-      .from(versions)
-      .where(eq(versions.projectId, opts.projectId))
-      .orderBy(desc(versions.number))
-      .limit(1);
+    const inherited = Object.entries(parent?.manifest ?? {}).filter(
+      // D24: the asset set is recomputed, so stale entries are not carried forward.
+      ([p]) => !(opts.assetsFromSources && p.startsWith(ASSETS_PREFIX)),
+    );
     const manifest: Record<string, string> = {
-      ...parent?.manifest,
+      ...Object.fromEntries(inherited),
       ...Object.fromEntries(rows.map((r) => [r.path, r.hash])),
       ...assetEntries,
     };
@@ -117,6 +139,34 @@ export async function createVersion(
       .where(eq(projectState.projectId, opts.projectId));
     return version!;
   });
+}
+
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+
+/** Text of every source file the new manifest will hold: the parent's, minus `removed`, with `files` on top. */
+async function newManifestSources(
+  tx: Tx,
+  projectId: string,
+  parentManifest: Record<string, string>,
+  opts: { files: Map<string, string>; removed?: string[] },
+): Promise<string[]> {
+  const removed = new Set(opts.removed ?? []);
+  const kept = Object.entries(parentManifest).filter(
+    ([p]) => !p.startsWith(ASSETS_PREFIX) && !removed.has(p) && !opts.files.has(p),
+  );
+  const hashes = [...new Set(kept.map(([, h]) => h))];
+  const rows = hashes.length
+    ? await tx
+        .select({ hash: fileContents.hash, content: fileContents.content })
+        .from(fileContents)
+        .where(and(eq(fileContents.projectId, projectId), inArray(fileContents.hash, hashes)))
+    : [];
+  if (rows.length !== hashes.length)
+    throw new Error('createVersion: parent version has missing file contents');
+  return [
+    ...rows.map((r) => r.content),
+    ...[...opts.files].filter(([p]) => !removed.has(p)).map(([, c]) => c),
+  ];
 }
 
 export async function readVersionFiles(

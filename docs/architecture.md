@@ -132,7 +132,7 @@ The preview is a real Vite dev server in a container; the visual editor maps a c
 
 - Opening a project starts a container from `lp-runtime:<kit-version>` with every dependency baked in. The project's workspace folder is bind-mounted and the container runs Vite only.
 - Web and worker write project files into the workspace; Vite hot-reloads the change.
-- A container stops after 10 minutes idle. At the cap of 2, the least recently used one is stopped. Containers carry Docker labels, so a restarted worker can rebuild its view of them.
+- A container stops after 10 minutes idle. At the cap of 2 a new session gets no container: it falls back to the last built preview, and no running container is stopped (D26). Containers carry Docker labels, so a restarted worker can rebuild its view of them.
 - `<slug>.dev.<domain>` goes from Caddy to the gateway, which checks a short-lived token, sets a host-only cookie and proxies HTTP and the hot-reload WebSocket.
 - The iframe runs on a different origin from the builder and talks to it only by `postMessage` with origin checks. Desktop, tablet and mobile are iframe widths.
 - No free slot: the builder shows the last built preview, and chat edits queue.
@@ -275,33 +275,34 @@ Check these three before building:
 
 Each decision is due before the earliest phase it blocks. No answer is recorded here until the owner decides.
 
-| ID  | Gap                                                                                       | Owner                          | Due                           | Status                          |
-| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------- | ------------------------------- |
-| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12                    | open                            |
-| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2                     | decided                         |
-| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2                     | decided                         |
-| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2                     | decided                         |
-| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1                     | decided                         |
-| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated) |
-| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5                     | decided (2026-11-25)            |
-| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6                     | decided (delegated)             |
-| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13                    | open                            |
-| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7                     | decided (2026-11-25)            |
-| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9                     | decided (2026-11-25)            |
-| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8                     | decided (2026-11-25)            |
-| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9                     | decided (2026-11-25)            |
-| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9                     | open                            |
-| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated) |
-| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6                     | decided (delegated)             |
-| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11                    | decided (2026-11-25)            |
-| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate           | open                            |
-| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4                     | decided (2026-11-25, delegated) |
-| D20 | How uploaded assets enter a version manifest                                              | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated) |
-| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2                     | decided (amended 2026-11-24)    |
-| D23 | P6.7 retry on another model: how the retry model is picked                                | Project owner (BinaryBeast007) | Before P6.7                   | decided (2026-11-25)            |
-| D24 | Which assets go into a version (the callers of `createVersion({ assets })`)               | Project owner (BinaryBeast007) | Before P12                    | open                            |
-| D25 | OpenAI Responses API `store` (data retention on OpenAI's side)                            | Project owner (BinaryBeast007) | Before OpenAI is used         | applied, owner to confirm       |
-| D27 | Share link scope: one version or every version of the project (P10.7 F2)                  | Project owner (BinaryBeast007) | Before the first client share | open                            |
+| ID  | Gap                                                                                       | Owner                          | Due                           | Status                                     |
+| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------- | ------------------------------------------ |
+| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12                    | deferred (2026-11-27): the P12 list stands |
+| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2                     | decided                                    |
+| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2                     | decided                                    |
+| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2                     | decided                                    |
+| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1                     | decided                                    |
+| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated)            |
+| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5                     | decided (2026-11-25)                       |
+| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6                     | decided (delegated)                        |
+| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13                    | open                                       |
+| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7                     | decided (2026-11-25)                       |
+| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9                     | decided (2026-11-25)                       |
+| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8                     | decided (2026-11-25)                       |
+| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9                     | decided (2026-11-25)                       |
+| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9                     | open                                       |
+| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated)            |
+| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6                     | decided (delegated)                        |
+| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11                    | decided (2026-11-25)                       |
+| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate           | open                                       |
+| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4                     | decided (2026-11-25, delegated)            |
+| D20 | How uploaded assets enter a version manifest                                              | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated)            |
+| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2                     | decided (amended 2026-11-24)               |
+| D23 | P6.7 retry on another model: how the retry model is picked                                | Project owner (BinaryBeast007) | Before P6.7                   | decided (2026-11-25)                       |
+| D24 | Which assets go into a version (the callers of `createVersion({ assets })`)               | Project owner (BinaryBeast007) | Before P12                    | decided (2026-11-27, delegated)            |
+| D25 | OpenAI Responses API `store` (data retention on OpenAI's side)                            | Project owner (BinaryBeast007) | Before OpenAI is used         | decided (2026-11-27, delegated)            |
+| D26 | No free dev slot: evict or fall back, and how web learns it (P8.4)                        | Project owner (BinaryBeast007) | Before P12                    | decided (2026-11-27, delegated)            |
+| D27 | Share link scope: one version or every version of the project (P10.7 F2)                  | Project owner (BinaryBeast007) | Before the first client share | open                                       |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 
@@ -342,5 +343,13 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 **D23 decided (2026-11-25, P6.7):** `model_roles` stays one primary model per role. A retry is `POST /api/projects/:id/runs` with `{ kind: 'edit', retryOfRunId, aiModelId }`. It is allowed only when the retried run failed and is the project's latest run, and `aiModelId` is an enabled model that is not the failed run's model. The retry reuses the original user message and starts from the base version (restore-on-failure guarantees it). The run's model is fixed at run start (`runs.ai_model_id`) and never changes during the run.
 
 **D25 applied (2026-11-26, P10.5, owner to confirm):** every OpenAI Responses API call sends `store: false`, so OpenAI does not keep the request (client briefs, code, chat) for later retrieval. It is set once in `buildModel` (`apps/worker/src/agent/models.ts`) with the AI SDK's `defaultSettingsMiddleware`, so no call site can forget it, and a caller's own `providerOptions.openai` keeps it. Trade-off: with `store: false` the SDK cannot refer back to stored reasoning items, so reasoning is not carried between the steps of one run. If that hurts quality on a reasoning model, add `include: ['reasoning.encrypted_content']` for that model only (non-reasoning models reject it). The `provider-smoke` CI job exercises the setting once its secret and model variable are configured.
+
+**D24 decided (2026-11-27, delegated by the owner):** a `generate` or `edit` version carries exactly the images its source files reference. When the version is written, `createVersion` scans every source file of the new manifest (the parent's sources, minus `removed`, plus the run's files) for `/assets/<64-hex sha256>.<ext>` strings with `<ext>` from `PROCESSED_IMAGE_EXT`. Each must name a `ready` image of the project whose `processed_mime` has that extension; the manifest's `public/assets/` entries become exactly that set, so an image no source references any more is dropped. Anything else (an unknown or foreign hash, a wrong extension, a non-image asset) throws `VersionAssetError`, the run fails with the fixed text "The page references an image that is not a ready upload of this project. Use a path from list_assets.", nothing is written and the workspace is reset to the base version. Restore keeps passing the target's assets explicitly.
+
+**D25 decided (2026-11-27, delegated by the owner):** confirmed as applied in P10.5: `store: false` on every OpenAI Responses API call.
+
+**D26 decided (2026-11-27, delegated by the owner):** at `MAX_DEV_CONTAINERS` a new dev session falls back to the last built preview; the worker never stops a running dev container to make room (the 10-minute idle reaper frees slots). `sandbox-start` writes the outcome to `project_state.dev_slot` (`pending` | `dev` | `built`, migration `0004`). `POST /api/projects/:id/sandbox/session` marks the slot `pending`, enqueues `sandbox-start`, waits up to 10 seconds for the worker's answer and returns `{ mode: 'dev' | 'built', iframeUrl, authUrl }`; `built` points at `<slug>.preview.<root>`, and a timeout also answers `built`. The builder shows the built preview with a "live preview busy" notice; chat edits do not depend on a dev container and still queue.
+
+**D1 deferred (2026-11-27, by the owner):** the roadmap diagrams are still not in the repo. Until they are, the P12 list in `IMPLEMENTATION_PLAN.md` is the MVP gate.
 
 The three diagrams in D1 (chat edit flow, Figma-to-code pipeline, roadmap) appear above only as placeholders; their source images are not in the repo, so they cannot be exported as text until the owner supplies them.
