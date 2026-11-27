@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { tool, type ToolSet } from 'ai';
 import type { RunEvent } from '@page-flow/shared';
 import {
@@ -16,7 +15,7 @@ import {
   updatePropsArgs,
 } from '../ast/index.js';
 import { loadCatalog, validateProps } from '../kit/catalog.js';
-import { resolveWorkspacePath, writeTracked, type ToolState } from './tools.js';
+import { readResolvedText, resolveWorkspacePath, writeTracked, type ToolState } from './tools.js';
 
 const APP_FILE = 'src/App.tsx';
 const THEME_FILE = 'src/theme.css';
@@ -36,7 +35,7 @@ export function createStructuredTools(opts: {
 
   const edit = async (file: string, apply: (source: string) => Promise<string>) => {
     const { rel, abs } = await resolveWorkspacePath(root, file, { write: true });
-    const before = await readFile(abs, 'utf8');
+    const before = await readResolvedText(abs, rel);
     const after = await apply(before);
     return { rel, abs, before, after };
   };

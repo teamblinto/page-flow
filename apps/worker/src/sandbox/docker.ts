@@ -41,13 +41,27 @@ export function assertMountDir(slug: string, dir: string) {
   }
 }
 
+// The daemon's default json-file driver has no size cap, and runKitOneShot reads the whole log (P10.7 F3).
+export const KIT_LOG_CONFIG = {
+  Type: 'local',
+  Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' },
+};
+
+/**
+ * `readOnly` for the live workspace (dev server, checks): code the project runs there (a Vite or
+ * Tailwind plugin) must not plant files or symlinks the worker later reads (P10.7 F1). Only a
+ * per-job build directory is mounted writable.
+ */
 function hardenedHostConfig(
   dir: string,
   networkMode: string,
   memoryBytes: number,
+  readOnly: boolean,
 ): Docker.HostConfig {
   return {
-    Binds: [`${path.posix.join(env.WORKSPACES_HOST_DIR, dir)}:/workspace:rw`],
+    Binds: [
+      `${path.posix.join(env.WORKSPACES_HOST_DIR, dir)}:/workspace:${readOnly ? 'ro' : 'rw'}`,
+    ],
     ReadonlyRootfs: true,
     Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m' },
     CapDrop: ['ALL'],
@@ -56,6 +70,7 @@ function hardenedHostConfig(
     Memory: memoryBytes,
     MemorySwap: memoryBytes,
     PidsLimit: 256,
+    LogConfig: KIT_LOG_CONFIG,
   };
 }
 
@@ -108,6 +123,8 @@ type KitOneShot = {
   /** Mounted at /workspace; relative to WORKSPACES_DIR. */
   dir: string;
   cmd: string[];
+  /** Mount /workspace read-only; required for the live workspace (`dir` = slug). */
+  readOnly?: boolean;
   memoryBytes: number;
   timeoutMs: number;
   /** Aborting kills the container; a run not yet started in the build slot never starts. */
@@ -229,6 +246,9 @@ function runImageOneShot(opts: ImageOneShot) {
 
 async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; output: string }> {
   assertMountDir(opts.slug, opts.dir);
+  if (opts.dir === opts.slug && !opts.readOnly) {
+    throw new Error('the live workspace is mounted read-only');
+  }
   const base = await baseContainer(
     { id: opts.projectId, slug: opts.slug, kitVersion: opts.kitVersion },
     'oneshot',
@@ -239,7 +259,7 @@ async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; outp
       ...base,
       Cmd: opts.cmd,
       Tty: true, // merges stdout/stderr into one un-multiplexed log
-      HostConfig: hardenedHostConfig(opts.dir, 'none', opts.memoryBytes),
+      HostConfig: hardenedHostConfig(opts.dir, 'none', opts.memoryBytes, opts.readOnly ?? false),
     });
     try {
       await container.start();
@@ -270,6 +290,14 @@ export async function syncDevContainers(): Promise<void> {
   // shortcut: last use is unknown after a worker restart, so running containers count as just used; fine while restarts are rare.
   for (const c of list) {
     const slug = c.Labels[LABEL.slug];
+    // Started before the workspace was mounted read-only (P10.7): never adopt one with a writable workspace.
+    if (c.Mounts?.some((m) => m.Destination === '/workspace' && m.RW)) {
+      await docker
+        .getContainer(c.Id)
+        .remove({ force: true })
+        .catch(() => undefined);
+      continue;
+    }
     if (slug && c.State === 'running') devLastUsedAt.set(slug, Date.now());
   }
 }
@@ -325,7 +353,7 @@ export async function startDevContainer(project: {
     ],
     ExposedPorts: { '5173/tcp': {} },
     HostConfig: {
-      ...hardenedHostConfig(project.slug, env.PROJECTS_NETWORK, DEV_MEMORY),
+      ...hardenedHostConfig(project.slug, env.PROJECTS_NETWORK, DEV_MEMORY, true),
       AutoRemove: true,
     },
   });

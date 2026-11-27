@@ -25,6 +25,8 @@ export type Expectation = {
   networks: string[];
   /** Env the worker sets, beyond the image's own Env. Anything else fails. */
   env: string[];
+  /** How /workspace must be mounted: the live workspace read-only (P10.7 F1), a build directory writable. */
+  workspace?: 'ro' | 'rw';
 };
 
 export type Probe = {
@@ -65,6 +67,12 @@ export function checkInspect(c: Inspected, imageEnv: string[], want: Expectation
   if (secret.length) f.push(`secret-like env: ${secret.map((e) => e.split('=')[0]).join(', ')}`);
   for (const b of h.Binds ?? []) {
     if (/docker\.sock/.test(b)) f.push(`mounts the Docker socket: ${b}`);
+  }
+  if (want.workspace) {
+    const ws = (h.Binds ?? []).find((b) => b.split(':')[1] === '/workspace');
+    const mode = ws?.split(':')[2] ?? 'rw';
+    if (ws && mode !== want.workspace)
+      f.push(`/workspace is mounted ${mode}, not ${want.workspace}`);
   }
   return f;
 }

@@ -74,7 +74,8 @@ export function stripAccessParams(url: URL): string {
   params.delete(PREVIEW_TOKEN_PARAM);
   params.delete(SHARE_TOKEN_PARAM);
   const q = params.toString();
-  return url.pathname + (q ? `?${q}` : '');
+  // A leading '//' would make the redirect Location another host (P10.7 F7).
+  return url.pathname.replace(/^\/{2,}/, '/') + (q ? `?${q}` : '');
 }
 
 export function authRedirectUrl(appUrl: string, host: string, pathAndQuery: string): string {

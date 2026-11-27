@@ -108,7 +108,7 @@ One agent loop with a fixed toolset. Jobs differ only in prompt, tools and model
 
 - Read: `read_file`, `get_catalog`, `get_component`, `list_assets`.
 - Structured edits, preferred: `add_section`, `update_props`, `remove_section`, `move_section`, `set_theme_tokens`. They use the same AST code as the visual editor, so they cannot produce broken JSX.
-- Free-form edits: `edit_file` with an exact, unique match; `create_file` only under `src/sections/custom/`.
+- Free-form edits: `edit_file` with an exact, unique match; `create_file` only under `src/sections/custom/`, and only `.tsx`, `.ts` or `.css` files. CSS the agent writes cannot name JS for Tailwind to run (`@plugin`, `@config`, a non-stylesheet `@import`).
 - Control: `run_checks`, `finish`.
 
 **Guardrails, enforced in code:** no shell and no network tool; a path allow-list (no `package.json`, configs or CI files); 12 steps per run; 3 repair attempts; token, cost and time budgets per run; a daily budget per user.
@@ -184,16 +184,16 @@ The main threat is untrusted content (client documents, generated code) steering
 
 **Access.** Google Workspace sign-in only. Roles are `admin`, `member` and `viewer`. One helper checks project membership on every route and every job. Clients get share links, not accounts. Sign-ins, share links, publishes and model changes go to an audit log.
 
-| Threat                                    | Control                                                                                                                                                                                              |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Generated code acts as the signed-in user | Preview on a separate origin in a sandboxed iframe; session cookie with the `__Host-` prefix; the API rejects any write whose `Origin` is not the app; JSON bodies only; no side effects on GET      |
-| Prompt injection from client material     | No shell and no network tool; path allow-list; ESLint bans network and eval APIs in custom sections; a Content Security Policy set by the gateway; an engineer reviews non-kit code before a release |
-| A project container attacks the host      | Non-root, read-only root, no capabilities, memory and process caps; internal network with no internet and no route to Postgres; no secrets inside                                                    |
-| Docker control is abused                  | The socket proxy sits on a network only the worker can reach; the worker is treated as root on the host; uploads are parsed in a one-shot container, not in the worker                               |
-| Secrets leak                              | Provider keys and the GitHub App key exist only in the worker's environment; the browser holds only its session cookie                                                                               |
-| Preview links leak                        | Private by default; opaque, revocable, expiring tokens; `noindex`; token stripped from the URL after first load                                                                                      |
-| Malicious uploads                         | Size limits, type sniffing, images re-encoded, SVGs sanitised, files served only through authenticated routes                                                                                        |
-| Runaway AI spend                          | Step limit, per-run and per-user budgets, daily spend alert                                                                                                                                          |
+| Threat                                    | Control                                                                                                                                                                                                                                         |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Generated code acts as the signed-in user | Preview on a separate origin in a sandboxed iframe; session cookie with the `__Host-` prefix; the API rejects any write whose `Origin` is not the app; JSON bodies only; no side effects on GET                                                 |
+| Prompt injection from client material     | No shell and no network tool; path allow-list; ESLint bans network and eval APIs in custom sections; a Content Security Policy set by the gateway; an engineer reviews non-kit code before a release                                            |
+| A project container attacks the host      | Non-root, read-only root, no capabilities, memory and process caps; internal network with no internet and no route to Postgres; no secrets inside; the live workspace is mounted read-only and the worker never follows a symlink in it (P10.7) |
+| Docker control is abused                  | The socket proxy sits on a network only the worker can reach; the worker is treated as root on the host; uploads are parsed in a one-shot container, not in the worker                                                                          |
+| Secrets leak                              | Provider keys and the GitHub App key exist only in the worker's environment; the browser holds only its session cookie                                                                                                                          |
+| Preview links leak                        | Private by default; opaque, revocable, expiring tokens; `noindex`; token stripped from the URL after first load                                                                                                                                 |
+| Malicious uploads                         | Size limits, type sniffing, images re-encoded, SVGs sanitised, files served only through authenticated routes                                                                                                                                   |
+| Runaway AI spend                          | Step limit, per-run and per-user budgets, daily spend alert                                                                                                                                                                                     |
 
 ## Data model
 
@@ -275,32 +275,33 @@ Check these three before building:
 
 Each decision is due before the earliest phase it blocks. No answer is recorded here until the owner decides.
 
-| ID  | Gap                                                                                       | Owner                          | Due                   | Status                          |
-| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | --------------------- | ------------------------------- |
-| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12            | open                            |
-| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2             | decided                         |
-| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2             | decided                         |
-| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2             | decided                         |
-| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1             | decided                         |
-| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3             | decided (2026-11-24, delegated) |
-| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5             | decided (2026-11-25)            |
-| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6             | decided (delegated)             |
-| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13            | open                            |
-| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7             | decided (2026-11-25)            |
-| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9             | decided (2026-11-25)            |
-| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8             | decided (2026-11-25)            |
-| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9             | decided (2026-11-25)            |
-| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9             | open                            |
-| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3             | decided (2026-11-24, delegated) |
-| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6             | decided (delegated)             |
-| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11            | decided (2026-11-25)            |
-| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate   | open                            |
-| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4             | decided (2026-11-25, delegated) |
-| D20 | How uploaded assets enter a version manifest                                              | Project owner (BinaryBeast007) | Before P3             | decided (2026-11-24, delegated) |
-| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2             | decided (amended 2026-11-24)    |
-| D23 | P6.7 retry on another model: how the retry model is picked                                | Project owner (BinaryBeast007) | Before P6.7           | decided (2026-11-25)            |
-| D24 | Which assets go into a version (the callers of `createVersion({ assets })`)               | Project owner (BinaryBeast007) | Before P12            | open                            |
-| D25 | OpenAI Responses API `store` (data retention on OpenAI's side)                            | Project owner (BinaryBeast007) | Before OpenAI is used | applied, owner to confirm       |
+| ID  | Gap                                                                                       | Owner                          | Due                           | Status                          |
+| --- | ----------------------------------------------------------------------------------------- | ------------------------------ | ----------------------------- | ------------------------------- |
+| D1  | Roadmap, chat edit flow and Figma pipeline diagrams are embedded images, text not in repo | Project owner (BinaryBeast007) | Before P12                    | open                            |
+| D2  | How `lp-kit` is distributed and consumed                                                  | Project owner (BinaryBeast007) | Before P2                     | decided                         |
+| D3  | Source of project template files                                                          | Project owner (BinaryBeast007) | Before P2                     | decided                         |
+| D4  | `kitVersion` `latest` vs pinned; `LP_RUNTIME_IMAGE` tag                                   | Project owner (BinaryBeast007) | Before P2                     | decided                         |
+| D5  | Worker access to assets (`ASSETS_DIR`)                                                    | Project owner (BinaryBeast007) | Before P1                     | decided                         |
+| D6  | Page Brief shape                                                                          | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated) |
+| D7  | Template engine for `generate`                                                            | Project owner (BinaryBeast007) | Before P5                     | decided (2026-11-25)            |
+| D8  | Budget numbers                                                                            | Project owner (BinaryBeast007) | Before P6                     | decided (delegated)             |
+| D9  | Draft idle commit timer owner                                                             | Project owner (BinaryBeast007) | Before P13                    | open                            |
+| D10 | Import button vs no inbound GitHub sync                                                   | Project owner (BinaryBeast007) | Before P7                     | decided (2026-11-25)            |
+| D11 | Member and model management                                                               | Project owner (BinaryBeast007) | Before P9                     | decided (2026-11-25)            |
+| D12 | Release tags and publishes                                                                | Project owner (BinaryBeast007) | Before P8                     | decided (2026-11-25)            |
+| D13 | Second provider for the CI smoke test                                                     | Project owner (BinaryBeast007) | Before P9                     | decided (2026-11-25)            |
+| D14 | Eval pass thresholds                                                                      | Project owner (BinaryBeast007) | Before P9                     | open                            |
+| D15 | Where intake parsers run                                                                  | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated) |
+| D16 | Rolling chat summary and standing notes storage                                           | Project owner (BinaryBeast007) | Before P6                     | decided (delegated)             |
+| D17 | Pruning `run_events` and previews; Docker prune owner                                     | Project owner (BinaryBeast007) | Before P11                    | decided (2026-11-25)            |
+| D18 | Project deletion, rename and slug (out of MVP unless the owner adds it)                   | Project owner (BinaryBeast007) | Before P12 MVP gate           | open                            |
+| D19 | Contrast threshold                                                                        | Project owner (BinaryBeast007) | Before P4                     | decided (2026-11-25, delegated) |
+| D20 | How uploaded assets enter a version manifest                                              | Project owner (BinaryBeast007) | Before P3                     | decided (2026-11-24, delegated) |
+| D22 | Offline `pnpm build` hangs when `package.json` sets `packageManager`                      | Project owner (BinaryBeast007) | Before P2                     | decided (amended 2026-11-24)    |
+| D23 | P6.7 retry on another model: how the retry model is picked                                | Project owner (BinaryBeast007) | Before P6.7                   | decided (2026-11-25)            |
+| D24 | Which assets go into a version (the callers of `createVersion({ assets })`)               | Project owner (BinaryBeast007) | Before P12                    | open                            |
+| D25 | OpenAI Responses API `store` (data retention on OpenAI's side)                            | Project owner (BinaryBeast007) | Before OpenAI is used         | applied, owner to confirm       |
+| D27 | Share link scope: one version or every version of the project (P10.7 F2)                  | Project owner (BinaryBeast007) | Before the first client share | open                            |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 

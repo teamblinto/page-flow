@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { assertMountDir, runOneShot, startDevContainer } from './docker.js';
+import { assertMountDir, runOneShot, startDevContainer, syncDevContainers } from './docker.js';
 
 const fake = vi.hoisted(() => ({
   createContainer: vi.fn(),
@@ -87,6 +87,7 @@ describe('kit version and image', () => {
       slug: 'shop',
       kitVersion,
       dir: 'shop',
+      readOnly: true,
       cmd: ['pnpm', 'build'],
       memoryBytes: 1,
       timeoutMs: 10_000,
@@ -112,6 +113,49 @@ describe('kit version and image', () => {
     expect(opts.Cmd.join(' ')).toContain('--configLoader runner');
   });
 
+  it('mounts the live workspace read-only in the dev container, with capped logs (P10.7 F1, F3)', async () => {
+    await startDevContainer({ id: randomUUID(), slug: 'shop', kitVersion: '0.0.0-fixture' });
+    const [opts] = fake.createContainer.mock.calls[0]!;
+    expect(opts.HostConfig.Binds).toEqual(['/srv/workspaces/shop:/workspace:ro']);
+    expect(opts.HostConfig.LogConfig).toEqual({
+      Type: 'local',
+      Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' },
+    });
+  });
+
+  it('refuses a writable mount of the live workspace for a one-shot', async () => {
+    await expect(
+      runOneShot({
+        projectId: randomUUID(),
+        slug: 'shop',
+        kitVersion: '0.0.0-fixture',
+        dir: 'shop',
+        cmd: ['pnpm', 'build'],
+        memoryBytes: 1,
+        timeoutMs: 10_000,
+      }),
+    ).rejects.toThrow(/read-only/);
+    expect(fake.createContainer).not.toHaveBeenCalled();
+  });
+
+  it('mounts a build directory writable and the live workspace read-only for one-shots', async () => {
+    const dir = `.builds/shop/3-${randomUUID()}`;
+    await runOneShot({
+      projectId: randomUUID(),
+      slug: 'shop',
+      kitVersion: '0.0.0-fixture',
+      dir,
+      cmd: ['pnpm', 'build'],
+      memoryBytes: 1,
+      timeoutMs: 10_000,
+    });
+    await oneShot('0.0.0-fixture');
+    const [build, live] = fake.createContainer.mock.calls.map((c) => c[0].HostConfig);
+    expect(build.Binds).toEqual([`/srv/workspaces/${dir}:/workspace:rw`]);
+    expect(live.Binds).toEqual(['/srv/workspaces/shop:/workspace:ro']);
+    expect(build.LogConfig.Config['max-size']).toBe('1m');
+  });
+
   it("runs a one-shot from the project's kit version", async () => {
     expect(await oneShot('0.0.0-fixture')).toEqual({ exitCode: 0, output: 'ok' });
     expect(fake.createContainer.mock.calls[0]![0].Image).toBe('lp-runtime:0.0.0-fixture');
@@ -131,6 +175,7 @@ describe('kit version and image', () => {
       slug: 'shop',
       kitVersion: '0.0.0-fixture',
       dir: 'shop',
+      readOnly: true,
       cmd: ['pnpm', 'build'],
       memoryBytes: 1,
       // Far beyond the test timeout: only the abort can end the wait.
@@ -249,5 +294,32 @@ describe('image one-shot', () => {
     expect(r.output).toMatch(/timed out after 20 ms/);
     expect(c.kill).toHaveBeenCalled();
     expect(c.remove).toHaveBeenCalled();
+  });
+});
+
+describe('syncDevContainers', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('removes dev containers that still mount the workspace writable (P10.7)', async () => {
+    const remove = vi.fn(async () => undefined);
+    fake.getContainer.mockReturnValue({ remove });
+    fake.listContainers.mockResolvedValue([
+      {
+        Id: 'old',
+        State: 'running',
+        Labels: { 'page-flow.slug': 'old' },
+        Mounts: [{ Destination: '/workspace', RW: true }],
+      },
+      {
+        Id: 'new',
+        State: 'running',
+        Labels: { 'page-flow.slug': 'new' },
+        Mounts: [{ Destination: '/workspace', RW: false }],
+      },
+    ]);
+    await syncDevContainers();
+    expect(fake.getContainer).toHaveBeenCalledTimes(1);
+    expect(fake.getContainer).toHaveBeenCalledWith('old');
+    expect(remove).toHaveBeenCalledWith({ force: true });
   });
 });

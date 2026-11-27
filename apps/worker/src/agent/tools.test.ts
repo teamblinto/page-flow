@@ -1,8 +1,19 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyExactEdit, resolveWorkspacePath, simpleDiff, writeDenyReason } from './tools.js';
+import {
+  applyExactEdit,
+  contentDenyReason,
+  createFileTools,
+  readResolvedText,
+  readWorkspaceFile,
+  resolveWorkspacePath,
+  simpleDiff,
+  writeDenyReason,
+  writeTracked,
+  type ToolState,
+} from './tools.js';
 
 let base: string;
 let root: string;
@@ -52,7 +63,7 @@ describe('resolveWorkspacePath', () => {
 
   it('rejects symlink escapes', async ({ skip }) => {
     if (!canSymlink) skip();
-    await expect(resolveWorkspacePath(root, 'src/escape/secret.txt')).rejects.toThrow(/outside/);
+    await expect(resolveWorkspacePath(root, 'src/escape/secret.txt')).rejects.toThrow(/symlink/);
     await expect(resolveWorkspacePath(root, 'src/dangling.tsx', { write: true })).rejects.toThrow(
       /symlink/,
     );
@@ -123,5 +134,128 @@ describe('applyExactEdit', () => {
 describe('simpleDiff', () => {
   it('shows only the changed region', () => {
     expect(simpleDiff('f', 'a\nb\nc', 'a\nB\nc')).toBe('--- a/f\n+++ b/f\n@@ -2,1 +2,1 @@\n-b\n+B');
+  });
+});
+
+// P10.7 F1: the workspace is shared with project containers, so the worker must not follow a planted symlink.
+describe('symlink-safe workspace reads and writes', () => {
+  const state = (): ToolState => ({
+    changed: new Map(),
+    finished: false,
+    summary: '',
+    codeEdits: 0,
+    checkedEdits: 0,
+  });
+  const emit = async () => undefined;
+
+  it('refuses a symlink in any path component', async ({ skip }) => {
+    if (!canSymlink) skip();
+    await mkdir(path.join(base, 'outside'), { recursive: true });
+    await writeFile(path.join(base, 'outside/theme.css'), 'SECRET');
+    await expect(readWorkspaceFile(root, 'src/escape/theme.css')).rejects.toThrow(/symlink/);
+    await expect(readWorkspaceFile(root, 'src/dangling.tsx')).rejects.toThrow(/symlink/);
+  });
+
+  it('readResolvedText does not follow a final symlink planted after resolution', async ({
+    skip,
+  }) => {
+    if (!canSymlink) skip();
+    const target = path.join(base, 'outside/environ');
+    await writeFile(target, 'API_KEY=x');
+    const abs = path.join(root, 'src/swapped.css');
+    await symlink(target, abs, 'file');
+    await expect(readResolvedText(abs, 'src/swapped.css')).rejects.toThrow(/symlink/);
+  });
+
+  it('readResolvedText refuses a directory', async () => {
+    await expect(readResolvedText(path.join(root, 'src'), 'src')).rejects.toThrow(/regular file/);
+  });
+
+  it('writeTracked does not write through a symlink planted after resolution', async ({ skip }) => {
+    if (!canSymlink) skip();
+    const target = path.join(base, 'outside/victim.tsx');
+    await writeFile(target, 'original');
+    const abs = path.join(root, 'src/victim.tsx');
+    await symlink(target, abs, 'file');
+    await expect(
+      writeTracked(
+        { emit, state: state() },
+        { rel: 'src/victim.tsx', abs, before: 'original', after: 'pwned' },
+      ),
+    ).rejects.toThrow(/symlink/);
+    expect(await readFile(target, 'utf8')).toBe('original');
+  });
+
+  it('create_file allows only .tsx, .ts and .css under the custom folder', async () => {
+    await mkdir(path.join(root, 'src/sections/custom'), { recursive: true });
+    const tools = createFileTools({ root, emit, state: state() });
+    const create = (p: string) =>
+      tools.create_file!.execute!({ path: p, content: 'x' }, { toolCallId: 't', messages: [] });
+    await expect(create('src/sections/custom/p.js')).rejects.toThrow(/\.tsx, \.ts or \.css/);
+    await expect(create('src/sections/custom/p.mjs')).rejects.toThrow(/\.tsx, \.ts or \.css/);
+    await expect(create('src/sections/custom/Ok.tsx')).resolves.toMatchObject({ ok: true });
+  });
+
+  it('refuses Tailwind @plugin/@config and non-stylesheet @import in CSS writes', async () => {
+    await writeFile(path.join(root, 'src/index.css'), "@import 'tailwindcss';\n");
+    const tools = createFileTools({ root, emit, state: state() });
+    const edit = (n: string) =>
+      tools.edit_file!.execute!(
+        { path: 'src/index.css', old_string: "@import 'tailwindcss';", new_string: n },
+        { toolCallId: 't', messages: [] },
+      );
+    await expect(
+      edit('@import \'tailwindcss\';\n@plugin "./sections/custom/p.js";'),
+    ).rejects.toThrow(/@plugin/);
+    await expect(
+      edit('@import \'tailwindcss\';\n@reference "./sections/custom/s.ts";'),
+    ).rejects.toThrow(/@reference/);
+    expect(await readFile(path.join(root, 'src/index.css'), 'utf8')).toBe(
+      "@import 'tailwindcss';\n",
+    );
+  });
+});
+
+describe('contentDenyReason', () => {
+  it.each([
+    "@import 'tailwindcss';\n@import './theme.css';\n@source '../../node_modules/@page-flow/lp-kit';",
+    '@theme { --color-primary: #000; }',
+    '@import "../shared.css";',
+    "/* a comment */ @import 'tailwindcss' layer(base);\n@utility tab-4 { tab-size: 4; }",
+    '@media (min-width: 40rem) { .a { @apply p-4; } }\n@keyframes spin { to { rotate: 1turn; } }',
+    '@custom-variant dark (&:where(.dark, .dark *));\n@source inline("underline");',
+  ])('allows %j', (css) => expect(contentDenyReason('src/index.css', css)).toBeNull());
+
+  it.each([
+    '@plugin "./x.js";',
+    '@PLUGIN "./x.js";',
+    "@config './tailwind.config.js';",
+    "@import './sections/custom/p.js';",
+    '@import url(https://evil.example/x.css);',
+    "@import 'some-package';",
+    // Re-review R1: Tailwind reads an @reference target as CSS whatever its extension.
+    '@reference "./sections/custom/s.ts";',
+    "@reference './x.css?raw';",
+    '@import"./p.ts";',
+    '@\\70 lugin "./p.js";',
+    // Re-review R2: Tailwind strips comments inside at-rule names.
+    '@plu/**/gin "./p.ts";',
+    '@con/**/fig "./c.ts";',
+    '@im/**/port "./s.ts";',
+    '@refer/**/ence "./s.ts";',
+    '@import/**/"./s.ts";',
+    '@unknown-rule x;',
+    '.a { content: "\\201C"; }',
+  ])('refuses %j', (css) => expect(contentDenyReason('src/a.css', css)).not.toBeNull());
+
+  it('refuses @plugin and @config in any file, since a .ts file can be read as CSS', () => {
+    expect(
+      contentDenyReason('src/sections/custom/s.ts', 'export {}; // @plugin "./p.ts";'),
+    ).not.toBeNull();
+    expect(contentDenyReason('src/App.tsx', "const a = '@config x';")).not.toBeNull();
+  });
+
+  it('allows other code', () => {
+    expect(contentDenyReason('src/App.tsx', 'export default () => <p>@hello</p>;')).toBeNull();
   });
 });

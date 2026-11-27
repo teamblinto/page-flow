@@ -196,6 +196,8 @@ networks:
     internal: true
   projects:
     name: page-flow_projects
+    # shortcut: dev containers of different projects can reach each other here (P10.7 F4); harmless while no
+    # agent-written code runs in their Node process, upgrade to one network per dev container if that changes.
     internal: true
 
 secrets:

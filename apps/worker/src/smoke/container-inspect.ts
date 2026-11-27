@@ -191,6 +191,7 @@ async function main(): Promise<number> {
       ...checkInspect(devReport.inspect, imageEnv.get(runtime)!, {
         networks: [env.PROJECTS_NETWORK],
         env: ['HOME=/tmp', 'CI=1'],
+        workspace: 'ro',
       }),
     );
     const probe = parseProbe(await execIn(dev, ['node', '-e', probeScript(targets)]));
@@ -207,6 +208,7 @@ async function main(): Promise<number> {
       slug: project.slug,
       kitVersion,
       dir: project.slug,
+      readOnly: true,
       cmd: ['node', '-e', probeScript(targets)],
       memoryBytes: 256 * 1024 ** 2,
       timeoutMs: 60_000,
@@ -215,6 +217,7 @@ async function main(): Promise<number> {
       shotReport('kit one-shot', captured.get(runtime), imageEnv.get(runtime)!, kitShot.output, {
         networks: ['none'],
         env: ['HOME=/tmp', 'CI=1'],
+        workspace: 'ro',
       }),
     );
 
