@@ -171,7 +171,9 @@ export function removeMember(db, { projectSlug, email }, actor): Promise<void>; 
 // D24: with `assetsFromSources: true` (generate and edit runs) the `public/assets/` entries are not carried forward but
 // recomputed: every source file of the new manifest (parent's, minus removed, plus files) is scanned with assetRefs, and each
 // reference must be a `ready` image of this project whose processed_mime has that extension (else VersionAssetError). Restore
-// passes `assets` explicitly. Passing both throws.
+// passes `assets` explicitly. Passing both throws. The edit run maps VersionAssetError to the fixed run error (UNKNOWN_ASSET_MESSAGE in
+// apps/worker/src/jobs/run.ts) and resets the workspace; after a version is written it resets the workspace too (a failed
+// reset enqueues `workspace-reset`), so the dev preview serves the new images.
 export class VersionAssetError extends Error {}
 export function createVersion(db, { projectId, files: Map<string, string>, removed?: string[], source: VersionSource,
   summary: string, authorId: string | null, assets?: string[] /* processed sha256s */, assetsFromSources?: boolean }): Promise<{ id: string; number: number }>;

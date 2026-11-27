@@ -1,5 +1,5 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. The model is mocked.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdir,
   mkdtemp,
@@ -18,6 +18,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import {
   acquireProjectLease,
   aiModels,
+  assets,
+  githubRepos,
   appendBriefRevision,
   createDb,
   createVersion,
@@ -34,7 +36,9 @@ import {
   versions,
 } from '@page-flow/db';
 import { env } from '../env.js';
-import { handleRun, type Ctx } from '../jobs/run.js';
+import type { GithubClient } from '../github/client.js';
+import { handleGithubSync } from '../jobs/github-sync.js';
+import { handleRun, UNKNOWN_ASSET_MESSAGE, type Ctx } from '../jobs/run.js';
 import { resetWorkspace } from '../workspace/materialize.js';
 import { DAILY_BUDGET_USD, EDIT_TOOL_NAMES, MAX_REPAIRS, MAX_STEPS } from './loop.js';
 
@@ -573,6 +577,125 @@ describe.skipIf(!url)('edit run', () => {
     expect(o.payloads.filter((e) => e.type === 'check_result')).toHaveLength(MAX_REPAIRS + 1);
     expect(o.versions).toHaveLength(1);
     await expectBaseWorkspace(projectId, root);
+  });
+
+  describe('images from list_assets (D24)', () => {
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452d24-logo', 'hex');
+    const sha = createHash('sha256').update(png).digest('hex');
+    const withImg = (src: string) =>
+      APP.replace(
+        "<Hero headline={'Spring sale'} />",
+        `<Hero headline={'Spring sale'} />\n      <img src="${src}" alt="Logo" />`,
+      );
+
+    async function readyLogo(projectId: string) {
+      const dir = path.join(env.ASSETS_DIR, 'processed', projectId);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, `${sha}.png`), png);
+      await db.insert(assets).values({
+        projectId,
+        hash: 'f'.repeat(64),
+        size: png.length,
+        mime: 'image/png',
+        filename: 'logo.png',
+        path: `raw/${projectId}/f.png`,
+        status: 'ready',
+        processedHash: sha,
+        processedMime: 'image/png',
+      });
+    }
+
+    /** list_assets, then an edit that puts `src` into the page, run_checks, finish. */
+    const imageEdit = (src: string) =>
+      new MockLanguageModelV4({
+        doStream: [
+          step(['list_assets', {}]),
+          step([
+            'edit_file',
+            {
+              path: 'src/App.tsx',
+              old_string: "<Hero headline={'Spring sale'} />",
+              new_string: withImg(src).match(/<Hero[\s\S]*Logo" \/>/)![0],
+            },
+          ]),
+          step(['run_checks', {}]),
+          step(['finish', { summary: 'Added the logo.' }]),
+        ],
+      });
+
+    it('gives a version whose workspace and GitHub tree hold the image bytes', async () => {
+      fake.runChecks.mockResolvedValue({ ok: true, errors: [] });
+      const { projectId, runId, root } = await setup('Use the logo');
+      await readyLogo(projectId);
+      const model = imageEdit(`/assets/${sha}.png`);
+      fake.resolveModel.mockResolvedValue({ record, model });
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const o = await outcome(projectId, runId);
+      expect(o.run).toMatchObject({ status: 'succeeded' });
+      expect(o.toolCalls).toEqual(['list_assets', 'edit_file', 'run_checks', 'finish']);
+      const v2 = o.versions.at(-1)!;
+      expect(v2.manifest[`public/assets/${sha}.png`]).toBe(sha);
+      // The dev server serves public/ at /, so the bytes must be in the live workspace too.
+      expect((await readFile(path.join(root, `public/assets/${sha}.png`))).equals(png)).toBe(true);
+      expect(await readFile(path.join(root, 'src/App.tsx'), 'utf8')).toContain(
+        `/assets/${sha}.png`,
+      );
+
+      const blobs: { content: string; encoding: string }[] = [];
+      const trees: { path: string }[][] = [];
+      let n = 0;
+      const request = vi.fn(async (method: string, p: string, body?: unknown) => {
+        if (method === 'GET' && p.endsWith('/git/ref/heads/main'))
+          return { object: { sha: 'init' } };
+        if (method === 'GET' && p.includes('/git/commits/'))
+          return { sha: 'init', message: 'Initial commit' };
+        if (p.endsWith('/blobs')) blobs.push(body as { content: string; encoding: string });
+        if (p.endsWith('/trees')) trees.push((body as { tree: { path: string }[] }).tree);
+        return { sha: `s${++n}` };
+      });
+      const slug = root.split(path.sep).at(-1)!;
+      await db.insert(githubRepos).values({ projectId, owner: 'acme', name: slug });
+      await handleGithubSync(ctx, { projectId }, {
+        org: 'acme',
+        request,
+      } as unknown as GithubClient);
+      expect(trees.at(-1)!.map((e) => e.path)).toContain(`public/assets/${sha}.png`);
+      const pushed = blobs.find((b) => b.encoding === 'base64')!;
+      expect(Buffer.from(pushed.content, 'base64').equals(png)).toBe(true);
+    });
+
+    it.each([
+      ['an unknown hash', () => `/assets/${'a'.repeat(64)}.png`],
+      ['a wrong extension', () => `/assets/${sha}.jpg`],
+    ])('fails the run on %s with fixed text and resets the workspace', async (_l, src) => {
+      fake.runChecks.mockResolvedValue({ ok: true, errors: [] });
+      const { projectId, runId, root } = await setup('Use the logo');
+      await readyLogo(projectId);
+      fake.resolveModel.mockResolvedValue({ record, model: imageEdit(src()) });
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const o = await outcome(projectId, runId);
+      expect(o.run).toMatchObject({ status: 'failed', error: UNKNOWN_ASSET_MESSAGE });
+      expect(o.versions).toHaveLength(1);
+      await expectBaseWorkspace(projectId, root);
+    });
+
+    it('fails on a hash that is a ready image of another project', async () => {
+      fake.runChecks.mockResolvedValue({ ok: true, errors: [] });
+      const other = await setup('other');
+      await readyLogo(other.projectId);
+      const { projectId, runId, root } = await setup('Use their logo');
+      fake.resolveModel.mockResolvedValue({ record, model: imageEdit(`/assets/${sha}.png`) });
+
+      await handleRun(ctx, { runId }, new AbortController().signal);
+
+      const o = await outcome(projectId, runId);
+      expect(o.run).toMatchObject({ status: 'failed', error: UNKNOWN_ASSET_MESSAGE });
+      await expectBaseWorkspace(projectId, root);
+    });
   });
 
   // P10.7 F1: a project container that swapped theme.css for a symlink must not get the worker's env into the prompt.

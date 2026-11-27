@@ -13,6 +13,7 @@ import {
   releaseProjectLease,
   runs,
   userSpendTodayUsd,
+  VersionAssetError,
   type Db,
 } from '@page-flow/db';
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
@@ -31,6 +32,14 @@ const VERSION_WRITE_MARGIN_MS = 5 * 60_000;
 export const RUN_LEASE_MS = RUN_TIME_LIMIT_MS + VERSION_WRITE_MARGIN_MS;
 
 const runPayloadSchema = z.object({ runId: z.uuid() });
+
+// D24: fixed text, so no hash or file content reaches the run's error or events.
+export const UNKNOWN_ASSET_MESSAGE =
+  'The page references an image that is not a ready upload of this project. Use a path from list_assets.';
+
+const assetError = (err: unknown): never => {
+  throw err instanceof VersionAssetError ? new Error(UNKNOWN_ASSET_MESSAGE) : err;
+};
 
 export async function handleRun(
   ctx: Ctx,
@@ -117,7 +126,7 @@ export async function handleRun(
         run,
         kitVersion: project.kitVersion,
         templateDir: env.PROJECT_TEMPLATE_DIR,
-      });
+      }).catch(assetError);
       await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
       await emit({ type: 'version_created', versionId: version.id, number: version.number });
       await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
@@ -155,7 +164,16 @@ export async function handleRun(
         source: 'ai_run',
         summary,
         authorId: run.createdBy,
-      });
+        assetsFromSources: true,
+      }).catch(assetError);
+      // D24: a version's images reach the workspace (and so the dev preview) only by materialising it. The version
+      // exists now, so a failed reset is queued rather than failing the run.
+      await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch(
+        async (e: unknown) => {
+          log.error({ err: e, runId, projectId: project.id }, 'workspace reset after edit failed');
+          await ctx.boss.send(JOBS.workspaceReset, { projectId: project.id });
+        },
+      );
       await emit({ type: 'version_created', versionId: version.id, number: version.number });
       await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
       await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
