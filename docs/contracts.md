@@ -352,6 +352,30 @@ The `provider-smoke` job in `ci.yml` runs `apps/worker/dist/smoke/provider-smoke
 - Contrast (`brandTheme` in `apps/worker/src/agent/contrast.ts`): the background is kit `color.background`, else `color.bg`, else `#ffffff`. A token whose name matches `text`, `foreground` or `fg` (any case), or starts with `on-`/`on<Upper>`, needs 4.5:1; any other token 3:1. For each set fill token, the kit's paired foreground token, the first of `<token>-foreground`, `<token>Foreground`, `on-<token>`, `on<Token>` that exists, needs 4.5:1 against the fill. Non-hex kit values are not checked (logged). The result is `theme.color` only.
 - On success the spec is saved with `insertPageSpec` (status `proposed`). Run events and logs carry error paths and component names, never brief content or provider error text.
 
+## API error responses (D21)
+
+Every `/api` route except auth and the GitHub webhook answers errors as JSON `{ "error": "<code>" }` with the status below (`route()` in `apps/web/src/lib/api.ts`). The UI maps codes to messages; it never shows the raw code.
+
+| Status | Code                                                                         | When                                                                                                   |
+| ------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 400    | `invalid_json`, `invalid_request` (with Zod `issues`)                        | The body is not JSON, or fails the route's schema                                                      |
+| 400    | `invalid_assets`                                                             | An intake `assetIds` entry is not a `ready` asset of the project (foreign and not-ready look the same) |
+| 400    | `no_file`                                                                    | An upload with no `file` part                                                                          |
+| 400    | `bad_host`, `bad_path`                                                       | `GET /api/preview-auth` with a host that is not a preview host, or a path that leaves it               |
+| 401    | `unauthorized`                                                               | No session                                                                                             |
+| 403    | `bad_origin`                                                                 | A mutating request whose `Origin` is not `APP_URL`'s                                                   |
+| 404    | `not_found`                                                                  | Unknown id, or no access to the project (never 403, so ids are not confirmed)                          |
+| 404    | `run_not_found`                                                              | Retry of a run that is not the project's (D23)                                                         |
+| 409    | `run_active`                                                                 | A run is already queued or running for the project                                                     |
+| 409    | `project_busy`                                                               | Restore while a run or another restore holds the project lease                                         |
+| 409    | `restore_assets_missing`                                                     | Restore of a version whose images are no longer `ready`                                                |
+| 409    | `slug_taken`, `conflict`                                                     | A unique value already exists                                                                          |
+| 409    | `retry_not_edit`, `retry_not_failed`, `retry_not_latest`, `retry_no_message` | Retry checks (D23, below)                                                                              |
+| 413    | `too_large`                                                                  | Upload over the size limit                                                                             |
+| 415    | `unsupported_media_type`, `unsupported_file_type`                            | Not `application/json` (or multipart for uploads); an upload whose bytes sniff as no allowed type      |
+| 422    | `model_unavailable`, `model_same`                                            | Retry model checks (D23)                                                                               |
+| 500    | `internal_error`                                                             | Anything else; the cause is logged, never returned                                                     |
+
 ## Retry on another model (P6.7, D23)
 
 - Every edit run sets `runs.ai_model_id` (and `runs.model`, `<provider>/<modelId>`) when it starts: the `coder` primary from `model_roles` for a normal run, the requested model for a retry (the route stores it at insert). `runEditAgent` calls `resolveModel` once and uses that model for every step, so remapping `model_roles` mid-run changes nothing and the provider never switches. A retry model that was disabled after queuing fails the run.

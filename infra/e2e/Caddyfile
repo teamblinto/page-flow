@@ -1,0 +1,13 @@
+# Local MVP gate only: certificates from Caddy's internal CA. The scripts trust its root with --local.
+{
+	local_certs
+	skip_install_trust
+}
+
+app.{$ROOT_DOMAIN} {
+	reverse_proxy web:3000
+}
+
+*.dev.{$ROOT_DOMAIN}, *.preview.{$ROOT_DOMAIN} {
+	reverse_proxy preview-gateway:8080
+}

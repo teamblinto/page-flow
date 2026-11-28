@@ -1,0 +1,13 @@
+# Local MVP-gate stack (README "Running the MVP gate"). Layered on compose.yaml:
+#   docker compose --env-file .env.e2e -f compose.yaml -f infra/e2e/compose.e2e.yaml up -d --build
+# Caddy runs the stock image with its internal CA (no DNS module, no Cloudflare token) and publishes on
+# loopback only. Keep the project name `page-flow`: the worker finds the gateway by that compose label.
+services:
+  caddy:
+    image: caddy:2
+    build: !reset null
+    ports: !override
+      - '127.0.0.1:80:80'
+      - '127.0.0.1:443:443'
+    volumes:
+      - ./infra/e2e/Caddyfile:/etc/caddy/Caddyfile:ro
