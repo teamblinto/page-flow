@@ -22,8 +22,11 @@ vi.mock('./db', () => {
   return { getDb: () => chain };
 });
 vi.mock('./queue', () => ({ enqueue: vi.fn(async () => undefined) }));
+const devSlot = vi.hoisted(() => ({ status: 'dev' as 'dev' | 'built' }));
 vi.mock('@page-flow/db', async (orig) => ({
   ...(await orig<typeof import('@page-flow/db')>()),
+  requestDevSlot: vi.fn(async () => new Date(1000)),
+  readDevSlot: vi.fn(async () => ({ status: devSlot.status, at: new Date(2000) })),
   assertProjectAccess: vi.fn(async () => 'viewer'),
   getProjectRole: vi.fn(async () => 'viewer'),
 }));
@@ -64,11 +67,12 @@ describe('builder iframe (P10.2)', () => {
     const sets = [...workspace.matchAll(/setIframeSrc\(([^)]*)\)/g)].map((m) => m[1]);
     expect(sets).toEqual(['authUrl']);
     expect(workspace).toMatch(
-      /const \{ authUrl \} = await post<[^>]*>\(\s*`\/api\/projects\/\$\{projectId\}\/sandbox\/session`/,
+      /const \{ mode, authUrl \} = await post<[^>]*>\(\s*`\/api\/projects\/\$\{projectId\}\/sandbox\/session`/,
     );
   });
 
   it('the session route points it at the dev host, via preview-auth', async () => {
+    devSlot.status = 'dev';
     const { POST } = await import('../app/api/projects/[id]/sandbox/session/route');
     const res = await POST(
       new Request(`${APP_URL}/api/projects/${PROJECT}/sandbox/session`, {
@@ -83,6 +87,23 @@ describe('builder iframe (P10.2)', () => {
     const auth = new URL(authUrl);
     expect(auth.origin + auth.pathname).toBe(`${APP_URL}/api/preview-auth`);
     expect(auth.searchParams.get('host')).toBe('acme.dev.example.com');
+  });
+
+  it('with every dev slot busy the session route points it at the built preview (D26)', async () => {
+    devSlot.status = 'built';
+    const { POST } = await import('../app/api/projects/[id]/sandbox/session/route');
+    const res = await POST(
+      new Request(`${APP_URL}/api/projects/${PROJECT}/sandbox/session`, {
+        method: 'POST',
+        headers: { origin: APP_URL, 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { params: Promise.resolve({ id: PROJECT }) },
+    );
+    const body = (await res.json()) as { mode: string; iframeUrl: string; authUrl: string };
+    expect(body.mode).toBe('built');
+    expect(new URL(body.iframeUrl).origin).toBe('https://acme.preview.example.com');
+    expect(new URL(body.authUrl).searchParams.get('host')).toBe('acme.preview.example.com');
   });
 
   it.each([

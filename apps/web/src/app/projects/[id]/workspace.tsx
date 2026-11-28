@@ -2,7 +2,11 @@
 
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Monitor, Smartphone, Tablet } from 'lucide-react';
-import { DEV_CONTAINER_IDLE_MS, type RunEvent } from '@page-flow/shared';
+import {
+  DEV_CONTAINER_IDLE_MS,
+  type RunEvent,
+  type SandboxSessionResponse,
+} from '@page-flow/shared';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
@@ -55,19 +59,22 @@ export function Workspace({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [iframeSrc, setIframeSrc] = useState<string | null>(null);
+  // D26: all dev slots were taken, so the frame shows the last built preview.
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [device, setDevice] = useState<keyof typeof WIDTHS>('desktop');
   const [tab, setTab] = useState<keyof typeof TABS>('chat');
   const source = useRef<EventSource | null>(null);
 
   useEffect(() => () => source.current?.close(), []);
 
+  // Keeps the dev container alive; the built preview needs none.
   useEffect(() => {
-    if (!iframeSrc) return;
+    if (!iframeSrc || previewBusy) return;
     const id = setInterval(() => {
       post(`/api/projects/${projectId}/sandbox/session`, {}).catch(() => {});
     }, DEV_CONTAINER_IDLE_MS * 0.4);
     return () => clearInterval(id);
-  }, [iframeSrc, projectId]);
+  }, [iframeSrc, previewBusy, projectId]);
 
   function follow(runId: string) {
     source.current?.close();
@@ -119,10 +126,11 @@ export function Workspace({
   async function startPreview() {
     setError(null);
     try {
-      const { authUrl } = await post<{ authUrl: string }>(
+      const { mode, authUrl } = await post<SandboxSessionResponse>(
         `/api/projects/${projectId}/sandbox/session`,
         {},
       );
+      setPreviewBusy(mode === 'built');
       setIframeSrc(authUrl);
     } catch {
       setError('Could not start the preview.');
@@ -238,9 +246,15 @@ export function Workspace({
             );
           })}
           <Button variant="outline" size="sm" className="ml-auto" onClick={startPreview}>
-            {iframeSrc ? 'Reload preview' : 'Start preview'}
+            {previewBusy ? 'Try live preview' : iframeSrc ? 'Reload preview' : 'Start preview'}
           </Button>
         </div>
+        {previewBusy && (
+          <p role="status" className="border-b bg-amber-50 px-4 py-2 text-sm text-amber-900">
+            Live preview busy: showing the last built version. Edits still run; reload to see them
+            once built, or try the live preview again in a few minutes.
+          </p>
+        )}
         <div className="flex flex-1 justify-center overflow-auto p-4">
           {iframeSrc ? (
             // allow-same-origin is safe here: the preview runs on its own origin, and every builder
