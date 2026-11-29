@@ -39,9 +39,10 @@ jobs:
           install -m 600 /dev/null ~/.ssh_key && printf '%s\n' "$SSH_KEY" > ~/.ssh_key
           SSH="ssh -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
           SCP="scp -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
-          $SSH "$TARGET" 'mkdir -p /srv/page-flow/infra/backup'
+          $SSH "$TARGET" 'mkdir -p /srv/page-flow/infra/backup /srv/page-flow/infra/e2e'
           $SCP images.tar.gz compose.yaml "$TARGET:/srv/page-flow/"
           $SCP infra/backup/backup.sh infra/backup/docker-prune.sh "$TARGET:/srv/page-flow/infra/backup/"
+          $SCP infra/e2e/lib.mjs infra/e2e/golden-path.mjs infra/e2e/drills.mjs "$TARGET:/srv/page-flow/infra/e2e/"
           $SSH "$TARGET" 'set -e; cd /srv/page-flow
             gunzip -c images.tar.gz | docker load && rm images.tar.gz
             docker compose run --rm migrate

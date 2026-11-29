@@ -100,6 +100,68 @@ DOCKER_HOST=unix:///var/run/docker.sock node --env-file=.env.example apps/worker
 
 It ends with `container inspect: all checks passed` (exit 0) or lists each `FAIL` (exit 1). Without Docker access it prints `container inspect skipped` and exits 0. It removes everything it created. Paste its output into the PR.
 
+## Running the MVP gate
+
+The gate (IMPLEMENTATION_PLAN P12) is two Node scripts in `infra/e2e/`. They use only Node built-ins, run on the host next to the compose stack, and make real model calls. `golden-path.mjs` covers this flow:
+
+1. Create a project.
+2. Upload a PDF brief and a PNG logo.
+3. Intake, then plan.
+4. Approve the plan, which generates v1.
+5. Check that the dev preview returns 200.
+6. Make a chat edit that places the logo (v2). The logo must be served with the right hash by the dev preview and the built preview.
+7. Restore v1, which makes v3.
+8. Check that GitHub has three `Builder-Version` commits. This step is skipped when no GitHub App is configured.
+9. Open a share link without the builder cookie. It must return 302, then 200 with `X-Robots-Tag: noindex`. After the link is revoked, the same cookie must be refused.
+
+For each step the script prints PASS, FAIL or SKIP, the time taken and the model cost from `llm_calls`. It stops at the first FAIL, or once the cost passes `--max-usd`, and exits 1.
+
+`drills.mjs` runs one failure drill per flag, or all of them with `--all`:
+
+| Flag              | What it does                                              | What must happen                                                                  |
+| ----------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `--worker-kill`   | SIGKILLs the worker during an edit                        | The run ends `failed` and the workspace hash equals the last version.             |
+| `--github-egress` | Makes GitHub unreachable from the worker                  | Edits and previews still work. Once GitHub is reachable again, sync catches up.   |
+| `--budget`        | Seeds `llm_calls` over the daily budget for a second user | That user's run is refused before any model call, with the message on the stream. |
+| `--slots`         | Fills `MAX_DEV_CONTAINERS` dev servers                    | The next session gets the built preview and no container is removed.              |
+
+Sign-in goes through `mintSession` in `infra/e2e/lib.mjs`. It inserts a seeded user (`e2e@<GOOGLE_WORKSPACE_DOMAIN>`) and a one-day session with `docker compose exec postgres psql`, then signs the Better Auth cookie with `BETTER_AUTH_SECRET`. `.dockerignore` excludes `infra/`, so no image ever contains it.
+
+The model registry must map every role first. For example, with Anthropic only (prices in USD per Mtok):
+
+```sh
+A="docker compose run --rm migrate node packages/db/dist/cli/admin.js"
+$A model:add --provider anthropic --model claude-sonnet-5-5 --input-price 2 --output-price 10
+$A model:add --provider anthropic --model claude-haiku-5-5 --input-price 0.10 --output-price 0.50
+$A model:enable --provider anthropic --model claude-sonnet-5-5
+$A model:enable --provider anthropic --model claude-haiku-5-5
+for r in planner coder vision; do $A role:map --role $r --provider anthropic --model claude-sonnet-5-5; done
+$A role:map --role fast --provider anthropic --model claude-haiku-5-5
+```
+
+**On the VPS** (production, real certificates and DNS), as the deploy user in `/srv/page-flow`. The deploy copies the three scripts to `infra/e2e/`, and the host needs Node 22 or later:
+
+```sh
+node infra/e2e/golden-path.mjs --env-file .env --max-usd 3
+node infra/e2e/drills.mjs --all --env-file .env --max-usd 2
+```
+
+**Locally**, use the same stack with Caddy's internal CA on `*.pageflow.localhost`, published on 127.0.0.1 only (`infra/e2e/compose.e2e.yaml`):
+
+```sh
+cp infra/e2e/env.e2e.example .env.e2e        # fill the secrets and ANTHROPIC_API_KEY
+sudo mkdir -p /srv/page-flow-e2e/{workspaces,previews,assets} && sudo chown -R 1000:1000 /srv/page-flow-e2e
+v=$(node -p "require('./infra/kits.json').current")
+docker build --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
+docker build -t page-flow-intake:latest infra/intake-image
+export PF_COMPOSE="docker compose --env-file .env.e2e -f compose.yaml -f infra/e2e/compose.e2e.yaml"
+$PF_COMPOSE up -d --build                    # then seed the registry as above, with $PF_COMPOSE run --rm migrate ...
+node infra/e2e/golden-path.mjs --local --env-file .env.e2e --max-usd 3
+node infra/e2e/drills.mjs --all --local --env-file .env.e2e --max-usd 2
+```
+
+With `--local`, the scripts trust Caddy's root certificate and send every host to 127.0.0.1. Keep the compose project name `page-flow`, because the worker finds the gateway by that label. Without a GitHub App the GitHub checks print SKIP. Paste both outputs, including the total model cost, into the P12 PR.
+
 ## Layout
 
 ```
