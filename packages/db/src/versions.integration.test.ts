@@ -8,7 +8,10 @@ import {
   createVersion,
   projectState,
   projects,
+  readDevSlot,
   readVersionFiles,
+  requestDevSlot,
+  setDevSlot,
   user,
   VersionAssetError,
   versions,
@@ -230,6 +233,97 @@ describe.skipIf(!url)('version helpers', () => {
         createVersion(db, { ...base, projectId, files: new Map(), assets: [hash] }),
       ).rejects.toThrow(/not a ready image asset of this project/);
     });
+  });
+
+  describe('assets from sources (D24)', () => {
+    const img = (h: string, ext = 'png') => `<img src="/assets/${h}.${ext}" />`;
+    const manifestOf = async (id: string) =>
+      (await db.select().from(versions).where(eq(versions.id, id)))[0]!.manifest;
+
+    it('adds exactly the ready images the sources reference, across inherited files', async () => {
+      const projectId = await newProject();
+      const logo = await newAsset(projectId);
+      const hero = await newAsset(projectId, { processedMime: 'image/jpeg' });
+      const unused = await newAsset(projectId);
+      await createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map([['src/Logo.tsx', img(logo)]]),
+        assetsFromSources: true,
+      });
+      const v2 = await createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map([['src/App.tsx', `${img(hero, 'jpg')} ${img(hero, 'jpg')}`]]),
+        assetsFromSources: true,
+      });
+      const m = await manifestOf(v2.id);
+      expect(m).toMatchObject({
+        [`public/assets/${logo}.png`]: logo,
+        [`public/assets/${hero}.jpg`]: hero,
+      });
+      expect(Object.keys(m).some((p) => p.includes(unused))).toBe(false);
+    });
+
+    it('drops an image no source references any more', async () => {
+      const projectId = await newProject();
+      const logo = await newAsset(projectId);
+      await createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map([['src/App.tsx', img(logo)]]),
+        assetsFromSources: true,
+      });
+      const v2 = await createVersion(db, {
+        ...base,
+        projectId,
+        files: new Map([['src/App.tsx', '<p>no image</p>']]),
+        assetsFromSources: true,
+      });
+      expect(Object.keys(await manifestOf(v2.id))).toEqual(['src/App.tsx']);
+    });
+
+    it.each([
+      ['an unknown hash', async () => 'a'.repeat(64), 'png'],
+      ['a foreign hash', async () => newAsset(await newProject()), 'png'],
+      ['a wrong extension', (projectId: string) => newAsset(projectId), 'jpg'],
+    ])('refuses %s and writes nothing', async (_label, make, ext) => {
+      const projectId = await newProject();
+      const hash = await make(projectId);
+      await expect(
+        createVersion(db, {
+          ...base,
+          projectId,
+          files: new Map([['src/App.tsx', img(hash, ext)]]),
+          assetsFromSources: true,
+        }),
+      ).rejects.toBeInstanceOf(VersionAssetError);
+      expect(await db.select().from(versions).where(eq(versions.projectId, projectId))).toEqual([]);
+    });
+
+    it('refuses assets and assetsFromSources together', async () => {
+      const projectId = await newProject();
+      await expect(
+        createVersion(db, {
+          ...base,
+          projectId,
+          files: new Map(),
+          assets: [],
+          assetsFromSources: true,
+        }),
+      ).rejects.toThrow(/not both/);
+    });
+  });
+
+  it('dev slot: request marks pending, the worker answer replaces it (D26)', async () => {
+    const projectId = await newProject();
+    expect(await readDevSlot(db, projectId)).toEqual({ status: null, at: null });
+    const at = await requestDevSlot(db, projectId);
+    expect((await readDevSlot(db, projectId)).status).toBe('pending');
+    await setDevSlot(db, projectId, 'built');
+    const after = await readDevSlot(db, projectId);
+    expect(after.status).toBe('built');
+    expect(after.at!.getTime()).toBeGreaterThanOrEqual(at.getTime());
   });
 
   it('throws on a project mismatch', async () => {

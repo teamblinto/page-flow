@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SLUG_REGEX,
+  assetRefs,
   hashToken,
   newOpaqueToken,
   parsePreviewHost,
@@ -107,4 +108,22 @@ describe('workspaceResetPayloadSchema', () => {
     expect(workspaceResetPayloadSchema.parse({ projectId })).toEqual({ projectId });
     expect(workspaceResetPayloadSchema.safeParse({ projectId: '../x' }).success).toBe(false);
   });
+});
+
+describe('assetRefs (D24)', () => {
+  const h = 'a'.repeat(64);
+  it('finds /assets/<sha>.<ext> references once each', () => {
+    expect(
+      assetRefs(`<img src="/assets/${h}.png"/> url(/assets/${h}.png) public/assets/${h}.webp`),
+    ).toEqual([
+      { hash: h, ext: 'png' },
+      { hash: h, ext: 'webp' },
+    ]);
+  });
+  it.each([
+    `/assets/${h}.svg`,
+    `/assets/${h}a.png`,
+    `/assets/${h}.pngx`,
+    `/assets/${h.toUpperCase()}.png`,
+  ])('ignores %s', (t) => expect(assetRefs(t)).toEqual([]));
 });

@@ -103,6 +103,24 @@ export type ProcessedImageMime = keyof typeof PROCESSED_IMAGE_EXT;
 /** sha256 hex, as `processed_hash` and every manifest value. */
 export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 
+/**
+ * Every `/assets/<sha256>.<ext>` reference in source text, `<ext>` from PROCESSED_IMAGE_EXT, deduplicated by
+ * hash and extension (D24). Vite serves `public/assets/` at `/assets/`, so this is how code names an upload.
+ */
+export function assetRefs(text: string): { hash: string; ext: string }[] {
+  const exts = Object.values(PROCESSED_IMAGE_EXT).join('|');
+  const re = new RegExp(String.raw`/assets/([0-9a-f]{64})\.(${exts})(?![A-Za-z0-9_])`, 'g');
+  const seen = new Map<string, { hash: string; ext: string }>();
+  for (const m of text.matchAll(re)) seen.set(`${m[1]}.${m[2]}`, { hash: m[1]!, ext: m[2]! });
+  return [...seen.values()];
+}
+
+/** `project_state.dev_slot` (D26): `pending` while web waits for `sandbox-start`, then its answer. */
+export const DEV_SLOT_STATUSES = ['pending', 'dev', 'built'] as const;
+export type DevSlotStatus = (typeof DEV_SLOT_STATUSES)[number];
+/** `POST /api/projects/:id/sandbox/session` answer (D26). */
+export type SandboxSessionResponse = { mode: 'dev' | 'built'; iframeUrl: string; authUrl: string };
+
 /** Body fields of `POST /api/projects/:id/runs` with `kind: 'intake'`; stored in `runs.input`. */
 export const intakeRunInputSchema = z
   .strictObject({

@@ -1,5 +1,6 @@
 import {
   ASSET_STATUSES,
+  DEV_SLOT_STATUSES,
   MODEL_ROLES,
   PROJECT_ROLES,
   RUN_KINDS,
@@ -43,6 +44,7 @@ export const modelRole = pgEnum('model_role', MODEL_ROLES);
 export const projectRole = pgEnum('project_role', PROJECT_ROLES);
 export const versionSource = pgEnum('version_source', VERSION_SOURCES);
 export const assetStatus = pgEnum('asset_status', ASSET_STATUSES);
+export const devSlotStatus = pgEnum('dev_slot_status', DEV_SLOT_STATUSES);
 export const pageSpecStatus = pgEnum('page_spec_status', ['proposed', 'approved']);
 export const messageRole = pgEnum('message_role', ['user', 'assistant']);
 export const deploymentStatus = pgEnum('deployment_status', [
@@ -162,6 +164,9 @@ export const projectState = pgTable('project_state', {
   dirty: boolean('dirty').notNull().default(false),
   writer: text('writer'),
   leaseExpiresAt: ts('lease_expires_at'),
+  // D26: what the last sandbox-start answered; null until a session is first requested.
+  devSlot: devSlotStatus('dev_slot'),
+  devSlotAt: ts('dev_slot_at'),
   updatedAt: updatedAt(),
 });
 

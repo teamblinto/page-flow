@@ -12,6 +12,7 @@ export { createVersion, readVersionFiles, VersionAssetError } from './versions.j
 export { appendBriefRevision } from './briefs.js';
 export { insertPageSpec } from './page-specs.js';
 export { userSpendTodayUsd } from './spend.js';
+export { readDevSlot, requestDevSlot, setDevSlot } from './dev-slot.js';
 export {
   AdminError,
   addModel,
