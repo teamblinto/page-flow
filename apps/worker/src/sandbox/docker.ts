@@ -41,13 +41,27 @@ export function assertMountDir(slug: string, dir: string) {
   }
 }
 
+// The daemon's default json-file driver has no size cap, and runKitOneShot reads the whole log (P10.7 F3).
+export const KIT_LOG_CONFIG = {
+  Type: 'local',
+  Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' },
+};
+
+/**
+ * `readOnly` for the live workspace (dev server, checks): code the project runs there (a Vite or
+ * Tailwind plugin) must not plant files or symlinks the worker later reads (P10.7 F1). Only a
+ * per-job build directory is mounted writable.
+ */
 function hardenedHostConfig(
   dir: string,
   networkMode: string,
   memoryBytes: number,
+  readOnly: boolean,
 ): Docker.HostConfig {
   return {
-    Binds: [`${path.posix.join(env.WORKSPACES_HOST_DIR, dir)}:/workspace:rw`],
+    Binds: [
+      `${path.posix.join(env.WORKSPACES_HOST_DIR, dir)}:/workspace:${readOnly ? 'ro' : 'rw'}`,
+    ],
     ReadonlyRootfs: true,
     Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m' },
     CapDrop: ['ALL'],
@@ -56,6 +70,7 @@ function hardenedHostConfig(
     Memory: memoryBytes,
     MemorySwap: memoryBytes,
     PidsLimit: 256,
+    LogConfig: KIT_LOG_CONFIG,
   };
 }
 
@@ -108,6 +123,8 @@ type KitOneShot = {
   /** Mounted at /workspace; relative to WORKSPACES_DIR. */
   dir: string;
   cmd: string[];
+  /** Mount /workspace read-only; required for the live workspace (`dir` = slug). */
+  readOnly?: boolean;
   memoryBytes: number;
   timeoutMs: number;
   /** Aborting kills the container; a run not yet started in the build slot never starts. */
@@ -229,6 +246,9 @@ function runImageOneShot(opts: ImageOneShot) {
 
 async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; output: string }> {
   assertMountDir(opts.slug, opts.dir);
+  if (opts.dir === opts.slug && !opts.readOnly) {
+    throw new Error('the live workspace is mounted read-only');
+  }
   const base = await baseContainer(
     { id: opts.projectId, slug: opts.slug, kitVersion: opts.kitVersion },
     'oneshot',
@@ -239,7 +259,7 @@ async function runKitOneShot(opts: KitOneShot): Promise<{ exitCode: number; outp
       ...base,
       Cmd: opts.cmd,
       Tty: true, // merges stdout/stderr into one un-multiplexed log
-      HostConfig: hardenedHostConfig(opts.dir, 'none', opts.memoryBytes),
+      HostConfig: hardenedHostConfig(opts.dir, 'none', opts.memoryBytes, opts.readOnly ?? false),
     });
     try {
       await container.start();
@@ -264,24 +284,91 @@ const devLastUsedAt = new Map<string, number>();
 
 const devName = (slug: string) => `pf-dev-${slug}`;
 
+/** Compose labels the preview gateway; it is the only container besides the dev server on a dev network. */
+export const GATEWAY_FILTER = [
+  'com.docker.compose.project=page-flow',
+  'com.docker.compose.service=preview-gateway',
+];
+
+const ignoreStatus =
+  (...codes: number[]) =>
+  (err: { statusCode?: number }) => {
+    if (!codes.includes(err.statusCode ?? 0)) throw err;
+  };
+
+/**
+ * One internal network per dev container (name `pf-dev-<slug>`, like the container), joined only by the preview
+ * gateway: code a project runs in its dev server cannot reach another project's dev server (P10.7 F4, R3), the
+ * internet or Postgres. Idempotent; also re-joins a gateway that was recreated since.
+ */
+async function ensureDevNetwork(slug: string): Promise<string> {
+  const name = devName(slug);
+  const net = docker.getNetwork(name);
+  let info = (await net.inspect().catch(ignoreStatus(404))) as
+    Docker.NetworkInspectInfo | undefined;
+  if (!info) {
+    await docker
+      .createNetwork({
+        Name: name,
+        Internal: true,
+        CheckDuplicate: true,
+        Labels: { [LABEL.slug]: slug, [LABEL.kind]: 'dev' },
+      })
+      .catch(ignoreStatus(409));
+    info = (await net.inspect()) as Docker.NetworkInspectInfo;
+  }
+  if (info.Internal !== true) throw new Error(`network ${name} exists and is not internal`);
+  const joined = new Set(Object.keys(info.Containers ?? {}));
+  for (const g of await docker.listContainers({ filters: { label: GATEWAY_FILTER } })) {
+    // 403: already connected (a race with another sandbox-start).
+    if (!joined.has(g.Id)) await net.connect({ Container: g.Id }).catch(ignoreStatus(403));
+  }
+  return name;
+}
+
+async function removeDevNetwork(slug: string) {
+  const net = docker.getNetwork(devName(slug));
+  const info = (await net.inspect().catch(ignoreStatus(404))) as
+    Docker.NetworkInspectInfo | undefined;
+  if (!info) return;
+  for (const id of Object.keys(info.Containers ?? {})) {
+    await net.disconnect({ Container: id, Force: true }).catch(ignoreStatus(404, 403));
+  }
+  await net.remove().catch(ignoreStatus(404));
+}
+
 export async function syncDevContainers(): Promise<void> {
   const list = await docker.listContainers({ filters: { label: [`${LABEL.kind}=dev`] } });
+  const running = new Set<string>();
   devLastUsedAt.clear();
   // shortcut: last use is unknown after a worker restart, so running containers count as just used; fine while restarts are rare.
   for (const c of list) {
     const slug = c.Labels[LABEL.slug];
-    if (slug && c.State === 'running') devLastUsedAt.set(slug, Date.now());
+    // Started before the workspace was mounted read-only (P10.7): never adopt one with a writable workspace.
+    if (c.Mounts?.some((m) => m.Destination === '/workspace' && m.RW)) {
+      await docker
+        .getContainer(c.Id)
+        .remove({ force: true })
+        .catch(() => undefined);
+      continue;
+    }
+    if (slug && c.State === 'running') {
+      devLastUsedAt.set(slug, Date.now());
+      running.add(slug);
+    }
+  }
+  // A dev container that exited on its own (AutoRemove) leaves its network behind.
+  const nets = await docker.listNetworks({ filters: { label: [`${LABEL.kind}=dev`] } });
+  for (const n of nets) {
+    const slug = n.Labels?.[LABEL.slug];
+    if (slug && SLUG_REGEX.test(slug) && !running.has(slug)) await removeDevNetwork(slug);
   }
 }
 
 async function removeDevContainer(slug: string) {
   devLastUsedAt.delete(slug);
-  await docker
-    .getContainer(devName(slug))
-    .remove({ force: true })
-    .catch((err: { statusCode?: number }) => {
-      if (err.statusCode !== 404) throw err;
-    });
+  await docker.getContainer(devName(slug)).remove({ force: true }).catch(ignoreStatus(404));
+  await removeDevNetwork(slug);
 }
 
 export async function startDevContainer(project: {
@@ -297,6 +384,7 @@ export async function startDevContainer(project: {
     .inspect()
     .catch(() => null);
   if (existing?.State.Running) {
+    await ensureDevNetwork(project.slug);
     devLastUsedAt.set(project.slug, Date.now());
     return { name };
   }
@@ -325,7 +413,7 @@ export async function startDevContainer(project: {
     ],
     ExposedPorts: { '5173/tcp': {} },
     HostConfig: {
-      ...hardenedHostConfig(project.slug, env.PROJECTS_NETWORK, DEV_MEMORY),
+      ...hardenedHostConfig(project.slug, await ensureDevNetwork(project.slug), DEV_MEMORY, true),
       AutoRemove: true,
     },
   });

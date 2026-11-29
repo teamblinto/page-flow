@@ -99,7 +99,6 @@ services:
       LP_RUNTIME_IMAGE: ${LP_RUNTIME_IMAGE:-lp-runtime}
       INTAKE_IMAGE: ${INTAKE_IMAGE:-page-flow-intake:latest}
       KITS_DIR: /opt/page-flow/kits
-      PROJECTS_NETWORK: page-flow_projects
       MAX_DEV_CONTAINERS: ${MAX_DEV_CONTAINERS:-2}
     volumes:
       - ${WORKSPACES_HOST_DIR:-/srv/page-flow/workspaces}:/srv/workspaces
@@ -127,7 +126,8 @@ services:
     security_opt: ['no-new-privileges:true']
     volumes:
       - ${PREVIEWS_HOST_DIR:-/srv/page-flow/previews}:/srv/previews:ro
-    networks: [edge, backend, projects]
+    # The worker joins it to each dev container's own internal network (pf-dev-<slug>).
+    networks: [edge, backend]
     depends_on:
       postgres: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
@@ -193,9 +193,6 @@ networks:
   edge: {}
   backend: {}
   docker:
-    internal: true
-  projects:
-    name: page-flow_projects
     internal: true
 
 secrets:

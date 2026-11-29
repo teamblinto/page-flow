@@ -13,6 +13,7 @@ describe('safeNextPath', () => {
     '//evil.com',
     '/\\evil.com',
     '/\\/evil.com',
+    '/.//evil.com',
     'x',
   ])('rejects %j', (next) => {
     expect(safeNextPath(next)).toBe('/projects');

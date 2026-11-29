@@ -1,10 +1,13 @@
-import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { tool, type ToolSet } from 'ai';
 import { z } from 'zod';
 import type { RunEvent } from '@page-flow/shared';
 
 const CUSTOM_DIR = 'src/sections/custom/';
+// Custom sections are browser code checked by tsc and the ESLint guard; a .js/.mjs file escapes both.
+const CUSTOM_EXT = /\.(tsx?|css)$/;
 const MAX_READ_BYTES = 200_000;
 const LOCKFILES = new Set([
   'pnpm-lock.yaml',
@@ -68,6 +71,106 @@ const isInside = (root: string, p: string) => {
 };
 
 /**
+ * The workspace is shared with project containers, so any component of a path may have been swapped for
+ * a symlink (P10.7 F1). Refuses a symlink anywhere between the root and the target.
+ */
+async function assertNoSymlinkComponents(root: string, rel: string, input: string) {
+  let cur = root;
+  for (const segment of rel.split('/')) {
+    cur = path.join(cur, segment);
+    const stat = await lstat(cur).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null;
+      throw err;
+    });
+    if (!stat) return;
+    if (stat.isSymbolicLink()) throw new Error(`symlinks are not allowed: ${input}`);
+  }
+}
+
+/**
+ * Reads a resolved workspace file without following a final symlink (O_NOFOLLOW), and only if it is a
+ * regular file. Every worker read of workspace text goes through here or readWorkspaceFile.
+ */
+export async function readResolvedText(abs: string, rel: string): Promise<string> {
+  const fh = await open(abs, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
+    (err: NodeJS.ErrnoException) => {
+      if (err.code === 'ELOOP') throw new Error(`symlinks are not allowed: ${rel}`);
+      throw err;
+    },
+  );
+  try {
+    const stat = await fh.stat();
+    if (!stat.isFile()) throw new Error(`${rel} is not a regular file`);
+    if (stat.size > MAX_READ_BYTES) throw new Error(`${rel} is too large to read`);
+    return await fh.readFile('utf8');
+  } finally {
+    await fh.close();
+  }
+}
+
+/** resolveWorkspacePath + readResolvedText. */
+export async function readWorkspaceFile(
+  root: string,
+  input: string,
+): Promise<{ rel: string; content: string }> {
+  const { rel, abs } = await resolveWorkspacePath(root, input);
+  return { rel, content: await readResolvedText(abs, rel) };
+}
+
+// At-rules agent-written CSS may use. Tailwind runs the JS a `@plugin`/`@config` names in Node inside Vite and
+// reads an `@import`/`@reference` target as CSS whatever its extension, and it strips comments and escapes in
+// at-rule names first (P10.7 F1, re-review R1, R2), so CSS is checked against an allow-list, not a deny-list.
+const CSS_AT_RULES = new Set([
+  'import',
+  'reference',
+  'theme',
+  'source',
+  'utility',
+  'custom-variant',
+  'variant',
+  'apply',
+  'layer',
+  'media',
+  'supports',
+  'container',
+  'keyframes',
+  'font-face',
+  'property',
+  'starting-style',
+  'charset',
+]);
+
+/**
+ * Why `content` may not be written to `rel`, or null. CSS: no backslash (an escape could spell any at-rule),
+ * comments removed, then every at-rule must be in CSS_AT_RULES and `@import`/`@reference` may only name
+ * `tailwindcss` or a relative `.css` file. Any file: no `@plugin`/`@config` text, as defence in depth.
+ */
+export function contentDenyReason(rel: string, content: string): string | null {
+  // Defence in depth only: each dev server's own network is what contains code that slips past (P10.7 F4).
+  const plain = content.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '').replaceAll('\\', '');
+  if (/@\s*(plugin|config)/i.test(plain)) return '@plugin and @config are not allowed';
+  // Vite and @tailwindcss/vite compile any module requested with one of these queries as CSS (re-review R3).
+  if (/lang\.css|index=\d+\.css/i.test(content)) return 'CSS query imports are not allowed';
+  if (!rel.toLowerCase().endsWith('.css')) return null;
+  if (content.includes('\\')) return 'backslash escapes are not allowed in CSS';
+  // One pass, so a "/*" inside a string or a quote inside a comment is read the way a CSS parser reads it.
+  const TOKENS = /\/\*[\s\S]*?(?:\*\/|$)|"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)/g;
+  const css = content.replace(TOKENS, (t) => (t.startsWith('/*') ? ' ' : t));
+  const bare = content.replace(TOKENS, (t) => (t.startsWith('/*') ? ' ' : '""'));
+  for (const m of bare.matchAll(/@([^\s'"(;{]*)/g)) {
+    const name = (m[1] ?? '').toLowerCase();
+    if (!CSS_AT_RULES.has(name)) return `@${name} is not an allowed CSS at-rule`;
+  }
+  for (const m of css.matchAll(/@(import|reference)\b\s*(?:url\(\s*)?(['"]?)([^'")\s;]*)\2/gi)) {
+    const target = m[3] ?? '';
+    if (target !== 'tailwindcss' && !/^\.{1,2}\/[^:?#]*\.css$/i.test(target)) {
+      return `@${m[1]!.toLowerCase()} may only name tailwindcss or a relative .css file, not "${target}"`;
+    }
+  }
+  return null;
+}
+
+/**
  * Resolves a model-supplied path inside the workspace. Rejects traversal, absolute paths and
  * symlinks (anywhere in the chain) that point outside; with `write`, also the deny-list.
  */
@@ -83,8 +186,7 @@ export async function resolveWorkspacePath(
   }
   const abs = path.resolve(root, rel);
   if (!isInside(path.resolve(root), abs)) throw new Error(`path escapes the workspace: ${input}`);
-  const stat = await lstat(abs).catch(() => null);
-  if (stat?.isSymbolicLink()) throw new Error(`symlinks are not allowed: ${input}`);
+  await assertNoSymlinkComponents(path.resolve(root), rel, input);
   const realRoot = await realpath(root);
   if (!isInside(realRoot, await realpathOfNearestExisting(abs))) {
     throw new Error(`path resolves outside the workspace: ${input}`);
@@ -139,8 +241,25 @@ export async function writeTracked(
   file: { rel: string; abs: string; before: string; after: string },
 ): Promise<void> {
   const { rel, abs, before, after } = file;
+  const denied = contentDenyReason(rel, after);
+  if (denied) throw new Error(`${rel}: ${denied}`);
   await mkdir(path.dirname(abs), { recursive: true });
-  await writeFile(abs, after, { flag: before === '' ? 'wx' : 'w' });
+  // O_NOFOLLOW and the fstat check: a symlink or special file planted after the path was resolved is refused.
+  const flags =
+    constants.O_WRONLY |
+    constants.O_NOFOLLOW |
+    (before === '' ? constants.O_CREAT | constants.O_EXCL : 0);
+  const fh = await open(abs, flags, 0o644).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ELOOP') throw new Error(`symlinks are not allowed: ${rel}`);
+    throw err;
+  });
+  try {
+    if (!(await fh.stat()).isFile()) throw new Error(`${rel} is not a regular file`);
+    await fh.truncate(0);
+    await fh.writeFile(after, 'utf8');
+  } finally {
+    await fh.close();
+  }
   opts.state.changed.set(rel, after);
   await opts.emit({ type: 'file_diff', path: rel, diff: simpleDiff(rel, before, after) });
 }
@@ -162,9 +281,7 @@ export function createFileTools(opts: {
         path: z.string().describe('Path relative to the project root, e.g. src/App.tsx'),
       }),
       execute: async ({ path: p }) => {
-        const { rel, abs } = await resolveWorkspacePath(root, p);
-        const content = await readFile(abs, 'utf8');
-        if (content.length > MAX_READ_BYTES) throw new Error(`${rel} is too large to read`);
+        const { rel, content } = await readWorkspaceFile(root, p);
         return { path: rel, content };
       },
     }),
@@ -176,7 +293,7 @@ export function createFileTools(opts: {
         // Counted before any await, so a finish in the same step already sees it.
         state.codeEdits++;
         const { rel, abs } = await resolveWorkspacePath(root, p, { write: true });
-        const before = await readFile(abs, 'utf8');
+        const before = await readResolvedText(abs, rel);
         await write(rel, abs, before, applyExactEdit(before, old_string, new_string));
         return { ok: true, path: rel };
       },
@@ -189,6 +306,7 @@ export function createFileTools(opts: {
         const { rel, abs } = await resolveWorkspacePath(root, p, { write: true });
         if (!rel.startsWith(CUSTOM_DIR))
           throw new Error(`new files may only be created under ${CUSTOM_DIR}`);
+        if (!CUSTOM_EXT.test(rel)) throw new Error('new files must be .tsx, .ts or .css');
         if (content === '') throw new Error('content must not be empty');
         await write(rel, abs, '', content);
         return { ok: true, path: rel };

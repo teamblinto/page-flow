@@ -1,4 +1,4 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import {
   isStepCount,
@@ -16,7 +16,13 @@ import { createCheckTool } from './check-tool.js';
 import { costUsd, resolveModel, type ModelRecord } from './models.js';
 import { createReadTools } from './read-tools.js';
 import { createStructuredTools } from './structured-tools.js';
-import { createFileTools, resolveWorkspacePath, type ToolState } from './tools.js';
+import {
+  createFileTools,
+  readResolvedText,
+  readWorkspaceFile,
+  resolveWorkspacePath,
+  type ToolState,
+} from './tools.js';
 
 export const MAX_STEPS = 12;
 /** Global guardrail: at most 3 repair attempts after the first call. */
@@ -90,6 +96,9 @@ async function fileTree(root: string, dir = '', out: string[] = []): Promise<str
   for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     if (out.length >= MAX_TREE_ENTRIES) break;
     const rel = dir ? `${dir}/${e.name}` : e.name;
+    // Project containers share this folder; a symlink is how one would point the worker elsewhere (P10.7 F1).
+    if (e.isSymbolicLink())
+      throw new Error('workspace contains a symlink; it was reset to the last version');
     if (e.isDirectory() && !SKIP_DIRS.has(e.name)) await fileTree(root, rel, out);
     else if (e.isFile()) out.push(rel);
   }
@@ -132,8 +141,10 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
     .orderBy(desc(briefs.revision))
     .limit(1);
   const catalog = await loadCatalog(project.kitVersion);
-  const tokens = await readFile(path.join(root, 'src/theme.css'), 'utf8').catch(() => '(none)');
   const tree = await fileTree(root);
+  const tokens = tree.includes('src/theme.css')
+    ? (await readWorkspaceFile(root, 'src/theme.css')).content
+    : '(none)';
   // Only the project's own state goes here: anything per-run would break the cached prefix.
   const summary = [
     `## Catalogue (lp-kit ${catalog.kitVersion}; call get_component for props)\n${catalog.components.map((c) => `- ${c.name}: ${c.whenToUse}`).join('\n')}`,
@@ -167,7 +178,7 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
   if (typeof selected?.file === 'string') {
     try {
       const { rel, abs } = await resolveWorkspacePath(root, selected.file);
-      selectedFileSection = `## Selected element\n${JSON.stringify(selected)}\n\n## ${rel}\n\`\`\`tsx\n${await readFile(abs, 'utf8')}\n\`\`\``;
+      selectedFileSection = `## Selected element\n${JSON.stringify(selected)}\n\n## ${rel}\n\`\`\`tsx\n${await readResolvedText(abs, rel)}\n\`\`\``;
     } catch {
       selectedFileSection = `## Selected element\n${JSON.stringify(selected)}`;
     }

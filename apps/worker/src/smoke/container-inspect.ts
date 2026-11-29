@@ -16,6 +16,7 @@ import type Docker from 'dockerode';
 import {
   checkInspect,
   checkProbe,
+  type Probe,
   parseProbe,
   probeScript,
   type Expectation,
@@ -53,7 +54,6 @@ async function main(): Promise<number> {
     WORKSPACES_DIR: workspaces,
     WORKSPACES_HOST_DIR: workspaces,
     KITS_DIR: kits,
-    PROJECTS_NETWORK: process.env.PROJECTS_NETWORK || 'page-flow_projects',
     MAX_DEV_CONTAINERS: '2',
   });
 
@@ -102,21 +102,6 @@ async function main(): Promise<number> {
   }) as typeof docker.createContainer;
 
   try {
-    // The internal projects network: compose creates it; a bare Docker host gets a temporary one.
-    let projects = await docker
-      .getNetwork(env.PROJECTS_NETWORK)
-      .inspect()
-      .catch(() => null);
-    if (!projects) {
-      await docker.createNetwork({ Name: env.PROJECTS_NETWORK, Internal: true });
-      cleanup.push(() => docker.getNetwork(env.PROJECTS_NETWORK).remove());
-      projects = await docker.getNetwork(env.PROJECTS_NETWORK).inspect();
-    }
-    const netReport: Report = { name: `network ${env.PROJECTS_NETWORK}`, failures: [], notes: [] };
-    if (projects.Internal !== true) netReport.failures.push('network is not internal');
-    netReport.notes.push(`Internal=${projects.Internal}`);
-    reports.push(netReport);
-
     // A Postgres stand-in on a separate network named like compose's `backend`, plus the real
     // compose Postgres when one is running.
     const backend = `pf-inspect-backend-${suffix}`;
@@ -175,22 +160,69 @@ async function main(): Promise<number> {
       }
     }
 
-    // Dev container, started exactly as sandbox-start does, serving the real project template.
-    const project = { id: randomUUID(), slug: `pf-inspect-${suffix}`, kitVersion };
-    const ws = path.join(workspaces, project.slug);
-    await cp(path.join(REPO, 'infra/project-template'), ws, { recursive: true });
-    await writeFile(path.join(ws, 'src/theme.css'), '@theme {}\n');
-    await chmodTree(ws);
-    const { name } = await sandbox.startDevContainer(project);
-    cleanup.push(() => docker.getContainer(name).remove({ force: true }));
+    // A gateway stand-in: the worker joins every container with the compose gateway label to each dev network.
+    const gateway = await docker.createContainer({
+      Image: runtime,
+      name: `pf-inspect-gw-${suffix}`,
+      User: '1000:1000',
+      Cmd: ['node', '-e', 'setInterval(() => {}, 1e9)'],
+      Labels: {
+        'com.docker.compose.project': 'page-flow',
+        'com.docker.compose.service': 'preview-gateway',
+      },
+      HostConfig: { NetworkMode: backend },
+    });
+    cleanup.push(() => gateway.remove({ force: true }));
+    await gateway.start();
+    // Removes every dev container the worker started here, with its network (they are "idle" 11 minutes on).
+    cleanup.push(() => sandbox.reapIdle(Date.now() + 11 * 60_000));
+
+    // Two dev containers, started exactly as sandbox-start does, serving the real project template.
+    const startDev = async (slug: string) => {
+      const p = { id: randomUUID(), slug, kitVersion };
+      const ws = path.join(workspaces, slug);
+      await cp(path.join(REPO, 'infra/project-template'), ws, { recursive: true });
+      await writeFile(path.join(ws, 'src/theme.css'), '@theme {}\n');
+      await chmodTree(ws);
+      const { name } = await sandbox.startDevContainer(p);
+      await waitRunning(docker.getContainer(name));
+      return { project: p, name };
+    };
+    const { project, name } = await startDev(`pf-inspect-${suffix}`);
+    const other = await startDev(`pf-inspect-b-${suffix}`);
     const dev = docker.getContainer(name);
-    await waitRunning(dev);
+    targets[`another project's dev server (${other.name}:5173)`] = [other.name, 5173];
+
+    // P10.7 F4: the dev network is internal and holds only that dev container and the gateway.
+    const devNet = await docker.getNetwork(name).inspect();
+    const netReport: Report = { name: `network ${name}`, failures: [], notes: [] };
+    if (devNet.Internal !== true) netReport.failures.push('network is not internal');
+    const members = Object.values(devNet.Containers ?? {}).map((c) => c.Name);
+    const strangers = members.filter(
+      (m) => m !== name && m !== `pf-inspect-gw-${suffix}` && !gatewayNames(m),
+    );
+    if (strangers.length) netReport.failures.push(`unexpected members: ${strangers.join(', ')}`);
+    if (!members.includes(`pf-inspect-gw-${suffix}`)) netReport.failures.push('gateway not joined');
+    netReport.notes.push(`Internal=${devNet.Internal} members=${members.join(',')}`);
+    // Positive control: the gateway reaches the dev server by name, so "unreachable" from the other project means something.
+    let gwProbe: Probe | null = null;
+    for (let i = 0; i < 20 && gwProbe?.tcp.dev !== 'open'; i++) {
+      gwProbe = parseProbe(
+        await execIn(gateway, ['node', '-e', probeScript({ dev: [name, 5173] })]),
+      );
+      if (gwProbe?.tcp.dev !== 'open') await new Promise((r) => setTimeout(r, 500));
+    }
+    if (gwProbe?.tcp.dev !== 'open')
+      netReport.failures.push(`gateway cannot reach ${name}:5173: ${gwProbe?.tcp.dev}`);
+    else netReport.notes.push(`gateway reaches ${name}:5173`);
+    reports.push(netReport);
     const devReport: Report = { name: `dev container ${name}`, failures: [], notes: [] };
     devReport.inspect = (await dev.inspect()) as unknown as Inspected;
     devReport.failures.push(
       ...checkInspect(devReport.inspect, imageEnv.get(runtime)!, {
-        networks: [env.PROJECTS_NETWORK],
+        networks: [name],
         env: ['HOME=/tmp', 'CI=1'],
+        workspace: 'ro',
       }),
     );
     const probe = parseProbe(await execIn(dev, ['node', '-e', probeScript(targets)]));
@@ -207,6 +239,7 @@ async function main(): Promise<number> {
       slug: project.slug,
       kitVersion,
       dir: project.slug,
+      readOnly: true,
       cmd: ['node', '-e', probeScript(targets)],
       memoryBytes: 256 * 1024 ** 2,
       timeoutMs: 60_000,
@@ -215,6 +248,7 @@ async function main(): Promise<number> {
       shotReport('kit one-shot', captured.get(runtime), imageEnv.get(runtime)!, kitShot.output, {
         networks: ['none'],
         env: ['HOME=/tmp', 'CI=1'],
+        workspace: 'ro',
       }),
     );
 
@@ -257,6 +291,9 @@ async function main(): Promise<number> {
   );
   return failed ? 1 : 0;
 }
+
+/** The compose gateway (on a VPS) is also joined to dev networks; it is expected there. */
+const gatewayNames = (n: string) => /(^|[-_])preview-gateway[-_]\d+$/.test(n);
 
 function shotReport(
   name: string,

@@ -60,7 +60,6 @@ const config = () => ({
         'MAX_DEV_CONTAINERS',
         'OPENAI_API_KEY',
         'PREVIEWS_DIR',
-        'PROJECTS_NETWORK',
         'ROOT_DOMAIN',
         'WORKSPACES_DIR',
         'WORKSPACES_HOST_DIR',

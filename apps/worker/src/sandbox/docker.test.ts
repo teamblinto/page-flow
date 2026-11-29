@@ -2,12 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { assertMountDir, runOneShot, startDevContainer } from './docker.js';
+import { assertMountDir, runOneShot, startDevContainer, syncDevContainers } from './docker.js';
 
 const fake = vi.hoisted(() => ({
   createContainer: vi.fn(),
   getContainer: vi.fn(),
   listContainers: vi.fn(),
+  listNetworks: vi.fn(),
+  createNetwork: vi.fn(),
+  getNetwork: vi.fn(),
   // Test frames carry a 1-byte channel prefix (1 stdout, 2 stderr) instead of Docker's 8-byte header.
   modem: {
     demuxStream: (
@@ -23,6 +26,9 @@ vi.mock('dockerode', () => ({
     createContainer = fake.createContainer;
     getContainer = fake.getContainer;
     listContainers = fake.listContainers;
+    listNetworks = fake.listNetworks;
+    createNetwork = fake.createNetwork;
+    getNetwork = fake.getNetwork;
     modem = fake.modem;
   },
 }));
@@ -33,7 +39,6 @@ vi.mock('../env.js', () => ({
     KITS_DIR: fileURLToPath(new URL('../kit/test-kits', import.meta.url)),
     LP_RUNTIME_IMAGE: 'lp-runtime',
     WORKSPACES_HOST_DIR: '/srv/workspaces',
-    PROJECTS_NETWORK: 'projects',
     MAX_DEV_CONTAINERS: 2,
   },
 }));
@@ -75,10 +80,44 @@ describe('kit version and image', () => {
     remove: vi.fn(async () => undefined),
   };
 
+  const net = {
+    inspect: vi.fn(async () => ({ Internal: true, Containers: {} as Record<string, unknown> })),
+    connect: vi.fn(async () => undefined),
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     fake.createContainer.mockResolvedValue(container);
     fake.getContainer.mockReturnValue({ inspect: async () => Promise.reject(new Error('404')) });
+    fake.getNetwork.mockReturnValue(net);
+    fake.listContainers.mockResolvedValue([{ Id: 'gateway-id' }]);
+    fake.createNetwork.mockResolvedValue({});
+  });
+
+  it('puts each dev container on its own internal network that only the gateway joins (P10.7 F4)', async () => {
+    net.inspect.mockRejectedValueOnce(Object.assign(new Error('nf'), { statusCode: 404 }));
+    await startDevContainer({ id: randomUUID(), slug: 'shop', kitVersion: '0.0.0-fixture' });
+    expect(fake.createNetwork).toHaveBeenCalledWith(
+      expect.objectContaining({ Name: 'pf-dev-shop', Internal: true }),
+    );
+    expect(fake.listContainers).toHaveBeenCalledWith({
+      filters: {
+        label: [
+          'com.docker.compose.project=page-flow',
+          'com.docker.compose.service=preview-gateway',
+        ],
+      },
+    });
+    expect(net.connect).toHaveBeenCalledWith({ Container: 'gateway-id' });
+    expect(fake.createContainer.mock.calls[0]![0].HostConfig.NetworkMode).toBe('pf-dev-shop');
+  });
+
+  it('refuses a dev network of that name that is not internal', async () => {
+    net.inspect.mockResolvedValueOnce({ Internal: false, Containers: {} });
+    await expect(
+      startDevContainer({ id: randomUUID(), slug: 'shop', kitVersion: '0.0.0-fixture' }),
+    ).rejects.toThrow(/not internal/);
+    expect(fake.createContainer).not.toHaveBeenCalled();
   });
 
   const oneShot = (kitVersion: string) =>
@@ -87,6 +126,7 @@ describe('kit version and image', () => {
       slug: 'shop',
       kitVersion,
       dir: 'shop',
+      readOnly: true,
       cmd: ['pnpm', 'build'],
       memoryBytes: 1,
       timeoutMs: 10_000,
@@ -112,6 +152,49 @@ describe('kit version and image', () => {
     expect(opts.Cmd.join(' ')).toContain('--configLoader runner');
   });
 
+  it('mounts the live workspace read-only in the dev container, with capped logs (P10.7 F1, F3)', async () => {
+    await startDevContainer({ id: randomUUID(), slug: 'shop', kitVersion: '0.0.0-fixture' });
+    const [opts] = fake.createContainer.mock.calls[0]!;
+    expect(opts.HostConfig.Binds).toEqual(['/srv/workspaces/shop:/workspace:ro']);
+    expect(opts.HostConfig.LogConfig).toEqual({
+      Type: 'local',
+      Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' },
+    });
+  });
+
+  it('refuses a writable mount of the live workspace for a one-shot', async () => {
+    await expect(
+      runOneShot({
+        projectId: randomUUID(),
+        slug: 'shop',
+        kitVersion: '0.0.0-fixture',
+        dir: 'shop',
+        cmd: ['pnpm', 'build'],
+        memoryBytes: 1,
+        timeoutMs: 10_000,
+      }),
+    ).rejects.toThrow(/read-only/);
+    expect(fake.createContainer).not.toHaveBeenCalled();
+  });
+
+  it('mounts a build directory writable and the live workspace read-only for one-shots', async () => {
+    const dir = `.builds/shop/3-${randomUUID()}`;
+    await runOneShot({
+      projectId: randomUUID(),
+      slug: 'shop',
+      kitVersion: '0.0.0-fixture',
+      dir,
+      cmd: ['pnpm', 'build'],
+      memoryBytes: 1,
+      timeoutMs: 10_000,
+    });
+    await oneShot('0.0.0-fixture');
+    const [build, live] = fake.createContainer.mock.calls.map((c) => c[0].HostConfig);
+    expect(build.Binds).toEqual([`/srv/workspaces/${dir}:/workspace:rw`]);
+    expect(live.Binds).toEqual(['/srv/workspaces/shop:/workspace:ro']);
+    expect(build.LogConfig.Config['max-size']).toBe('1m');
+  });
+
   it("runs a one-shot from the project's kit version", async () => {
     expect(await oneShot('0.0.0-fixture')).toEqual({ exitCode: 0, output: 'ok' });
     expect(fake.createContainer.mock.calls[0]![0].Image).toBe('lp-runtime:0.0.0-fixture');
@@ -131,6 +214,7 @@ describe('kit version and image', () => {
       slug: 'shop',
       kitVersion: '0.0.0-fixture',
       dir: 'shop',
+      readOnly: true,
       cmd: ['pnpm', 'build'],
       memoryBytes: 1,
       // Far beyond the test timeout: only the abort can end the wait.
@@ -249,5 +333,54 @@ describe('image one-shot', () => {
     expect(r.output).toMatch(/timed out after 20 ms/);
     expect(c.kill).toHaveBeenCalled();
     expect(c.remove).toHaveBeenCalled();
+  });
+});
+
+describe('syncDevContainers', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('removes dev containers that still mount the workspace writable (P10.7)', async () => {
+    const remove = vi.fn(async () => undefined);
+    fake.getContainer.mockReturnValue({ remove });
+    fake.listNetworks.mockResolvedValue([]);
+    fake.listContainers.mockResolvedValue([
+      {
+        Id: 'old',
+        State: 'running',
+        Labels: { 'page-flow.slug': 'old' },
+        Mounts: [{ Destination: '/workspace', RW: true }],
+      },
+      {
+        Id: 'new',
+        State: 'running',
+        Labels: { 'page-flow.slug': 'new' },
+        Mounts: [{ Destination: '/workspace', RW: false }],
+      },
+    ]);
+    await syncDevContainers();
+    expect(fake.getContainer).toHaveBeenCalledTimes(1);
+    expect(fake.getContainer).toHaveBeenCalledWith('old');
+    expect(remove).toHaveBeenCalledWith({ force: true });
+  });
+
+  it('removes dev networks whose container is gone', async () => {
+    fake.listContainers.mockResolvedValue([
+      { Id: 'a', State: 'running', Labels: { 'page-flow.slug': 'live' }, Mounts: [] },
+    ]);
+    fake.listNetworks.mockResolvedValue([
+      { Labels: { 'page-flow.slug': 'live' } },
+      { Labels: { 'page-flow.slug': 'gone' } },
+    ]);
+    const gone = {
+      inspect: vi.fn(async () => ({ Internal: true, Containers: { gw: {} } })),
+      disconnect: vi.fn(async () => undefined),
+      remove: vi.fn(async () => undefined),
+    };
+    fake.getNetwork.mockReturnValue(gone);
+    await syncDevContainers();
+    expect(fake.getNetwork).toHaveBeenCalledTimes(1);
+    expect(fake.getNetwork).toHaveBeenCalledWith('pf-dev-gone');
+    expect(gone.disconnect).toHaveBeenCalledWith({ Container: 'gw', Force: true });
+    expect(gone.remove).toHaveBeenCalled();
   });
 });

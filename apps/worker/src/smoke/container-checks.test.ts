@@ -18,14 +18,18 @@ const good = (): Inspected => ({
     CapDrop: ['ALL'],
     CapAdd: null,
     SecurityOpt: ['no-new-privileges'],
-    NetworkMode: 'page-flow_projects',
+    NetworkMode: 'pf-dev-acme',
     Memory: 512 * 1024 ** 2,
     MemorySwap: 512 * 1024 ** 2,
     PidsLimit: 256,
-    Binds: ['/srv/workspaces/acme:/workspace:rw'],
+    Binds: ['/srv/workspaces/acme:/workspace:ro'],
   },
 });
-const want = { networks: ['page-flow_projects'], env: ['HOME=/tmp', 'CI=1'] };
+const want = {
+  networks: ['pf-dev-acme'],
+  env: ['HOME=/tmp', 'CI=1'],
+  workspace: 'ro' as const,
+};
 
 describe('checkInspect', () => {
   it('passes the worker’s hardened config', () => {
@@ -46,6 +50,11 @@ describe('checkInspect', () => {
     ['bridge network', (c) => (c.HostConfig.NetworkMode = 'bridge'), /network/],
     ['host network', (c) => (c.HostConfig.NetworkMode = 'host'), /network/],
     ['host ports', (c) => (c.HostConfig.PortBindings = { '5173/tcp': [{}] }), /ports/],
+    [
+      'a writable live workspace',
+      (c) => (c.HostConfig.Binds = ['/srv/workspaces/acme:/workspace:rw']),
+      /mounted rw, not ro/,
+    ],
     ['docker socket', (c) => c.HostConfig.Binds!.push('/var/run/docker.sock:/s'), /socket/],
     ['an extra env var', (c) => c.Config.Env!.push('DEBUG=1'), /unexpected env: DEBUG/],
     ['a provider key', (c) => c.Config.Env!.push('ANTHROPIC_API_KEY=sk'), /ANTHROPIC_API_KEY/],

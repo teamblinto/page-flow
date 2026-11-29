@@ -1,6 +1,15 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. The model is mocked.
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockLanguageModelV4, convertArrayToReadableStream } from 'ai/test';
@@ -563,6 +572,26 @@ describe.skipIf(!url)('edit run', () => {
     expect(o.payloads).toContainEqual({ type: 'error', message: o.run.error });
     expect(o.payloads.filter((e) => e.type === 'check_result')).toHaveLength(MAX_REPAIRS + 1);
     expect(o.versions).toHaveLength(1);
+    await expectBaseWorkspace(projectId, root);
+  });
+
+  // P10.7 F1: a project container that swapped theme.css for a symlink must not get the worker's env into the prompt.
+  it('refuses a workspace holding a symlink before any model call and resets it', async () => {
+    const model = new MockLanguageModelV4({ doStream: [step(['finish', { summary: 'x' }])] });
+    fake.resolveModel.mockResolvedValue({ record, model });
+    const { projectId, runId, root } = await setup('Change the headline');
+    const secret = path.join(base, 'environ');
+    await writeFile(secret, 'ANTHROPIC_API_KEY=leak');
+    await unlink(path.join(root, 'src/theme.css'));
+    await symlink(secret, path.join(root, 'src/theme.css'));
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    const o = await outcome(projectId, runId);
+    expect(o.run).toMatchObject({ status: 'failed' });
+    expect(o.run.error).toMatch(/symlink/);
+    expect(model.doStreamCalls).toHaveLength(0);
+    expect(JSON.stringify(o.payloads)).not.toContain('leak');
     await expectBaseWorkspace(projectId, root);
   });
 

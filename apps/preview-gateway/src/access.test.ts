@@ -4,6 +4,7 @@ import {
   checkAccess,
   cookieGrantsAccess,
   parseCookies,
+  stripAccessParams,
   stripPreviewCookie,
   type AccessDeps,
 } from './access.js';
@@ -142,5 +143,19 @@ describe('checkAccess', () => {
     const d = deps({ findProject: async () => ({ id: 'p1', previewPublic: true }) });
     expect(await checkAccess(preview, 'h', url('/'), undefined, d)).toEqual({ action: 'allow' });
     expect((await checkAccess(dev, 'h', url('/'), undefined, d)).action).toBe('redirect');
+  });
+});
+
+describe('stripAccessParams', () => {
+  it('drops the access params and keeps the rest', () => {
+    expect(stripAccessParams(url('/a/b?pf_share=x&pf_token=y&q=1'))).toBe('/a/b?q=1');
+  });
+
+  // P10.7 F7: a Location of '//evil.com' is another host.
+  it('collapses a leading run of slashes', () => {
+    const u = new URL('http://gw/');
+    u.pathname = '//evil.com';
+    u.search = '?pf_share=x';
+    expect(stripAccessParams(u)).toBe('/evil.com');
   });
 });

@@ -68,6 +68,7 @@ export async function runChecks(
       slug,
       kitVersion: project.kitVersion,
       dir,
+      readOnly: true,
       cmd: check.cmd,
       memoryBytes: CHECK_MEMORY,
       timeoutMs: CHECK_TIMEOUT_MS,
