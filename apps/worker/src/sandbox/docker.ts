@@ -375,7 +375,7 @@ export async function startDevContainer(project: {
   id: string;
   slug: string;
   kitVersion: string;
-}): Promise<{ name: string }> {
+}): Promise<{ name: string; mode: 'dev' | 'built' }> {
   assertSlug(project.slug);
   const base = await baseContainer(project, 'dev');
   const name = devName(project.slug);
@@ -386,14 +386,13 @@ export async function startDevContainer(project: {
   if (existing?.State.Running) {
     await ensureDevNetwork(project.slug);
     devLastUsedAt.set(project.slug, Date.now());
-    return { name };
+    return { name, mode: 'dev' };
   }
   if (existing) await removeDevContainer(project.slug);
 
-  while (devLastUsedAt.size >= env.MAX_DEV_CONTAINERS) {
-    const [lru] = [...devLastUsedAt].sort((a, b) => a[1] - b[1])[0]!;
-    await removeDevContainer(lru);
-  }
+  // D26: at the cap no container is stopped to make room; the session falls back to the built preview and the
+  // idle reaper frees slots.
+  if ((await runningDevSlots()) >= env.MAX_DEV_CONTAINERS) return { name, mode: 'built' };
 
   const container = await docker.createContainer({
     ...base,
@@ -419,7 +418,19 @@ export async function startDevContainer(project: {
   });
   await container.start();
   devLastUsedAt.set(project.slug, Date.now());
-  return { name };
+  return { name, mode: 'dev' };
+}
+
+/** Tracked dev containers that still run; one that exited on its own (AutoRemove) is forgotten and frees its slot. */
+async function runningDevSlots(): Promise<number> {
+  for (const slug of [...devLastUsedAt.keys()]) {
+    const info = await docker
+      .getContainer(devName(slug))
+      .inspect()
+      .catch(() => null);
+    if (!info?.State.Running) await removeDevContainer(slug);
+  }
+  return devLastUsedAt.size;
 }
 
 /** Stops dev containers idle for more than 10 minutes. Returns the slugs it stopped. */

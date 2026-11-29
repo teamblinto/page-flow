@@ -83,12 +83,21 @@ describe('kit version and image', () => {
   const net = {
     inspect: vi.fn(async () => ({ Internal: true, Containers: {} as Record<string, unknown> })),
     connect: vi.fn(async () => undefined),
+    disconnect: vi.fn(async () => undefined),
+    remove: vi.fn(async () => undefined),
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    fake.listContainers.mockResolvedValue([]);
+    fake.listNetworks.mockResolvedValue([]);
+    await syncDevContainers(); // each test starts with no tracked dev container
     vi.clearAllMocks();
     fake.createContainer.mockResolvedValue(container);
-    fake.getContainer.mockReturnValue({ inspect: async () => Promise.reject(new Error('404')) });
+    fake.getContainer.mockReturnValue({
+      inspect: async () => Promise.reject(new Error('404')),
+      remove: async () => undefined,
+    });
     fake.getNetwork.mockReturnValue(net);
     fake.listContainers.mockResolvedValue([{ Id: 'gateway-id' }]);
     fake.createNetwork.mockResolvedValue({});
@@ -382,5 +391,65 @@ describe('syncDevContainers', () => {
     expect(fake.getNetwork).toHaveBeenCalledWith('pf-dev-gone');
     expect(gone.disconnect).toHaveBeenCalledWith({ Container: 'gw', Force: true });
     expect(gone.remove).toHaveBeenCalled();
+  });
+});
+
+describe('dev slots (D26)', () => {
+  const running = new Set<string>();
+  const removed: string[] = [];
+  const net = {
+    inspect: vi.fn(async () => ({ Internal: true, Containers: {} as Record<string, unknown> })),
+    connect: vi.fn(async () => undefined),
+    disconnect: vi.fn(async () => undefined),
+    remove: vi.fn(async () => undefined),
+  };
+  const start = (slug: string) =>
+    startDevContainer({ id: randomUUID(), slug, kitVersion: '0.0.0-fixture' });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    running.clear();
+    removed.length = 0;
+    fake.getNetwork.mockReturnValue(net);
+    fake.createNetwork.mockResolvedValue({});
+    fake.listContainers.mockResolvedValue([]);
+    fake.listNetworks.mockResolvedValue([]);
+    await syncDevContainers(); // forgets containers tracked by earlier tests
+    fake.getContainer.mockImplementation((name: string) => ({
+      inspect: async () =>
+        running.has(name) ? { State: { Running: true } } : Promise.reject(new Error('404')),
+      remove: async () => {
+        removed.push(name);
+        running.delete(name);
+      },
+    }));
+    fake.createContainer.mockImplementation(async (opts: { name: string }) => ({
+      start: async () => void running.add(opts.name),
+    }));
+  });
+
+  it('with MAX_DEV_CONTAINERS running, a third session gets the built preview and no container is removed', async () => {
+    await expect(start('one')).resolves.toEqual({ name: 'pf-dev-one', mode: 'dev' });
+    await expect(start('two')).resolves.toEqual({ name: 'pf-dev-two', mode: 'dev' });
+    await expect(start('three')).resolves.toEqual({ name: 'pf-dev-three', mode: 'built' });
+    expect(fake.createContainer).toHaveBeenCalledTimes(2);
+    expect(removed).toEqual([]);
+    expect(running).toEqual(new Set(['pf-dev-one', 'pf-dev-two']));
+  });
+
+  it('reuses a running container at the cap', async () => {
+    await start('one');
+    await start('two');
+    await expect(start('one')).resolves.toEqual({ name: 'pf-dev-one', mode: 'dev' });
+    expect(fake.createContainer).toHaveBeenCalledTimes(2);
+    expect(removed).toEqual([]);
+  });
+
+  it('a container that exited on its own frees its slot', async () => {
+    await start('one');
+    await start('two');
+    running.delete('pf-dev-one'); // AutoRemove after a crash
+    await expect(start('three')).resolves.toEqual({ name: 'pf-dev-three', mode: 'dev' });
+    expect(running).toEqual(new Set(['pf-dev-two', 'pf-dev-three']));
   });
 });
