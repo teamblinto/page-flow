@@ -53,5 +53,7 @@ export async function runGenerate(opts: {
     source: 'generate',
     summary: 'Generated from the approved page plan',
     authorId: run.createdBy,
+    // D24: the page carries exactly the uploaded images its sources reference.
+    assetsFromSources: true,
   });
 }

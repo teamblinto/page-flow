@@ -118,8 +118,8 @@ Phase 10 results (P10.0–P10.6; D24 recorded open, D25 applied for owner confir
 
 Remaining gaps after Phase 10:
 
-- P10.7 (independent `/security-review` over the diff since `a23be45`) is open.
-- D24 (which assets a version gets) is open, so `run.ts` and `generate.ts` pass no assets: an image the model references through `list_assets` is still a broken link until it is decided.
+- P10.7 (independent security review over the diff since `a23be45`) is signed off; see `docs/reviews/p10.7-security-review.md`.
+- D24 is decided and wired (P12a): `run.ts` (edit) and `generate.ts` call `createVersion({ assetsFromSources: true })`, and an edit run resets the workspace after writing its version so the dev preview gets the image bytes.
 - D25 (`store: false`) needs owner confirmation; the `provider-smoke` job exercises it once its secret and model variable exist.
 
 Remaining gaps after Phase 7–11:
