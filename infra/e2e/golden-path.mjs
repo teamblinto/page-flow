@@ -3,7 +3,7 @@
 //
 //   node infra/e2e/golden-path.mjs --env-file .env --max-usd 3
 //   node infra/e2e/golden-path.mjs --local --env-file .env.e2e --max-usd 3 \
-//     --compose "docker compose -p page-flow-e2e --env-file .env.e2e -f compose.yaml -f infra/e2e/compose.e2e.yaml"
+//     --compose "docker compose --env-file .env.e2e -f compose.yaml -f infra/e2e/compose.e2e.yaml"
 //
 // Uses the models the registry maps (real calls, real cost), stops at the first FAIL or once the
 // model cost passes --max-usd, and exits non-zero on FAIL. See README "Running the MVP gate".
