@@ -2,6 +2,16 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  ArrowRight,
+  ChevronDown,
+  CircleCheck,
+  Dot,
+  ListChecks,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { approveErrorMessage, type ContrastEvent, contrastRows, parseSpec } from './plan-review';
 import { describe, parseRunEvent, post } from './run-client';
@@ -13,7 +23,7 @@ function Swatch({ color, label }: { color: string; label: string }) {
     <span className="inline-flex items-center gap-1 font-mono text-xs">
       <span
         aria-hidden
-        className="inline-block size-4 rounded border"
+        className="inline-block size-4 rounded-md border shadow-xs"
         style={{ backgroundColor: color }}
       />
       <span>
@@ -104,91 +114,144 @@ export function PlanPanel({ projectId, plan }: { projectId: string; plan: Propos
     }
   }
 
+  const planButton = (
+    <Button
+      variant={plan ? 'outline' : 'default'}
+      size="sm"
+      onClick={onReplan}
+      disabled={replanning || approving}
+    >
+      {replanning ? <Loader2 className="animate-spin" /> : plan && <RefreshCw />}
+      {replanning ? 'Planning…' : spec ? 'Re-plan' : 'Generate plan'}
+    </Button>
+  );
+
   return (
-    <div className="flex flex-col gap-4 overflow-y-auto p-4 text-sm">
-      <div className="flex items-center gap-2">
-        <h2 className="mr-auto font-semibold">Proposed plan</h2>
-        <Button variant="outline" size="sm" onClick={onReplan} disabled={replanning || approving}>
-          {replanning ? 'Planning…' : spec ? 'Re-plan' : 'Plan'}
-        </Button>
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col text-sm">
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4">
+        <div className="flex items-start gap-3">
+          <div className="mr-auto">
+            <h2 className="text-base font-semibold">Proposed plan</h2>
+            <p className="text-muted-foreground">Review the sections before generating.</p>
+          </div>
+          {plan && planButton}
+        </div>
 
-      <div aria-live="polite" className="flex flex-col gap-1">
-        {status && <p className="text-muted-foreground">{status}</p>}
-        {log.length > 0 && (
-          <ol className="text-muted-foreground space-y-1 text-xs">
-            {log.map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-          </ol>
-        )}
-      </div>
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-
-      {!plan ? (
-        <p className="text-muted-foreground">No plan is waiting for review.</p>
-      ) : !spec ? (
-        <p role="alert" className="text-destructive">
-          The proposed plan does not match the current schema. Re-plan to replace it.
-        </p>
-      ) : (
-        <>
-          <section aria-labelledby="plan-sections" className="flex flex-col gap-2">
-            <h3 id="plan-sections" className="font-medium">
-              Sections ({spec.sections.length})
-            </h3>
-            <ol className="flex flex-col gap-2">
-              {spec.sections.map((s, i) => (
-                <li key={i} className="rounded-md border p-2">
-                  <p className="font-medium">
-                    {i + 1}. {s.component}
-                  </p>
-                  <pre className="bg-muted mt-1 max-h-48 overflow-auto rounded p-2 text-xs whitespace-pre-wrap">
-                    {JSON.stringify(s.props, null, 2)}
-                  </pre>
+        <div aria-live="polite" className="flex flex-col gap-2">
+          {status && (
+            <p className="text-success flex items-center gap-2 font-medium">
+              <CircleCheck className="size-4" aria-hidden />
+              {status}
+            </p>
+          )}
+          {log.length > 0 && (
+            <ol className="bg-muted/60 text-muted-foreground flex flex-col gap-1 rounded-xl p-3 text-xs">
+              {log.map((line, i) => (
+                <li key={i} className="animate-fade flex items-start gap-1.5">
+                  <Dot className="-mx-1 size-4 shrink-0" aria-hidden />
+                  {line}
                 </li>
               ))}
             </ol>
-          </section>
+          )}
+        </div>
+        {error && (
+          <p role="alert" className="text-destructive">
+            {error}
+          </p>
+        )}
 
-          {rows.length > 0 && (
-            <section aria-labelledby="plan-contrast" className="flex flex-col gap-2">
-              <h3 id="plan-contrast" className="font-medium">
-                Contrast adjustments
+        {!plan ? (
+          <div className="animate-enter flex flex-col items-center gap-3 rounded-2xl border border-dashed px-6 py-10 text-center">
+            <span className="bg-card text-muted-foreground flex size-10 items-center justify-center rounded-xl border shadow-xs">
+              <ListChecks className="size-5" aria-hidden />
+            </span>
+            <div>
+              <p className="font-medium">No plan is waiting for review.</p>
+              <p className="text-muted-foreground">Generate one from your brief.</p>
+            </div>
+            {planButton}
+          </div>
+        ) : !spec ? (
+          <p role="alert" className="text-destructive">
+            The proposed plan does not match the current schema. Re-plan to replace it.
+          </p>
+        ) : (
+          <>
+            <section aria-labelledby="plan-sections" className="flex flex-col gap-2">
+              <h3 id="plan-sections" className="text-muted-foreground text-xs font-medium">
+                Sections ({spec.sections.length})
               </h3>
-              <ul className="flex flex-col gap-2">
-                {rows.map((r) => (
-                  <li key={r.token} className="flex flex-col gap-1 rounded-md border p-2">
-                    <span className="font-mono text-xs">{r.token}</span>
-                    <span className="flex flex-wrap items-center gap-2">
-                      <Swatch color={r.original} label="Brand colour" />
-                      <span aria-hidden>→</span>
-                      <Swatch
-                        color={r.value}
-                        label={r.fallback ? 'Kit default' : 'Adjusted colour'}
-                      />
-                    </span>
-                    <span className="text-muted-foreground text-xs">
-                      {r.fallback
-                        ? 'No shade of the brand colour passed, so the kit default is used.'
-                        : r.ratio
-                          ? `Contrast ${r.ratio}`
-                          : 'Adjusted for contrast.'}
-                    </span>
+              <ol className="flex flex-col gap-2">
+                {spec.sections.map((s, i) => (
+                  <li key={i} className="bg-card animate-enter rounded-xl border shadow-xs">
+                    <details className="group">
+                      <summary className="hover:bg-accent/60 focus-visible:ring-ring/50 flex cursor-pointer list-none items-center gap-3 rounded-xl p-3 outline-none focus-visible:ring-[3px] [&::-webkit-details-marker]:hidden">
+                        <span className="bg-muted flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium tabular-nums">
+                          {i + 1}
+                        </span>
+                        <span className="mr-auto font-medium">{s.component}</span>
+                        <ChevronDown
+                          className="text-muted-foreground size-4 transition-transform group-open:rotate-180"
+                          aria-hidden
+                        />
+                      </summary>
+                      <pre className="bg-muted mx-3 mb-3 max-h-48 overflow-auto rounded-lg p-2 text-xs whitespace-pre-wrap">
+                        {JSON.stringify(s.props, null, 2)}
+                      </pre>
+                    </details>
                   </li>
                 ))}
-              </ul>
+              </ol>
             </section>
-          )}
 
-          <Button onClick={onApprove} disabled={approving || replanning || lockedId === plan.id}>
+            {rows.length > 0 && (
+              <section aria-labelledby="plan-contrast" className="flex flex-col gap-2">
+                <h3 id="plan-contrast" className="text-muted-foreground text-xs font-medium">
+                  Contrast adjustments
+                </h3>
+                <ul className="flex flex-col gap-2">
+                  {rows.map((r) => (
+                    <li
+                      key={r.token}
+                      className="bg-card flex flex-col gap-1.5 rounded-xl border p-3 shadow-xs"
+                    >
+                      <span className="font-mono text-xs">{r.token}</span>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Swatch color={r.original} label="Brand colour" />
+                        <ArrowRight className="text-muted-foreground size-3.5" aria-hidden />
+                        <Swatch
+                          color={r.value}
+                          label={r.fallback ? 'Kit default' : 'Adjusted colour'}
+                        />
+                      </span>
+                      <span className="text-muted-foreground text-xs">
+                        {r.fallback
+                          ? 'No shade of the brand colour passed, so the kit default is used.'
+                          : r.ratio
+                            ? `Contrast ${r.ratio}`
+                            : 'Adjusted for contrast.'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
+        )}
+      </div>
+
+      {plan && spec && (
+        <div className="bg-background shrink-0 border-t p-3">
+          <Button
+            className="w-full"
+            onClick={onApprove}
+            disabled={approving || replanning || lockedId === plan.id}
+          >
+            {approving ? <Loader2 className="animate-spin" /> : <Sparkles />}
             {approving ? 'Approving…' : 'Approve and generate'}
           </Button>
-        </>
+        </div>
       )}
     </div>
   );
