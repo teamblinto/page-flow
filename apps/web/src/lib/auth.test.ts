@@ -17,4 +17,13 @@ describe('emailAllowed', () => {
     expect(emailAllowed('me@gmail.com', 'other@gmail.com')).toBe(false);
     expect(emailAllowed('me@gmail.com', 'xme@gmail.com')).toBe(false);
   });
+
+  it('allows any entry of a comma-separated list', () => {
+    const rule = 'a@gmail.com, B@gmail.com,example.com';
+    expect(emailAllowed(rule, 'a@gmail.com')).toBe(true);
+    expect(emailAllowed(rule, 'b@gmail.com')).toBe(true);
+    expect(emailAllowed(rule, 'ann@example.com')).toBe(true);
+    expect(emailAllowed(rule, 'c@gmail.com')).toBe(false);
+    expect(emailAllowed(' , ', 'a@gmail.com')).toBe(false);
+  });
 });
