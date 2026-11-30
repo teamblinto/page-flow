@@ -22,8 +22,10 @@ export async function refreshChatSummary(opts: {
   log: Logger;
   runId: string;
   projectId: string;
+  /** The run's created_by: the summary is billed to the same key as the run. */
+  userId: string | null;
 }): Promise<void> {
-  const { db, log, runId, projectId } = opts;
+  const { db, log, runId, projectId, userId } = opts;
   try {
     const older = (
       await db
@@ -40,7 +42,7 @@ export async function refreshChatSummary(opts: {
       .from(projects)
       .where(eq(projects.id, projectId));
 
-    const { record, model } = await resolveModel(db, 'fast');
+    const { record, model } = await resolveModel(db, 'fast', { userId });
     const started = Date.now();
     const result = await generateText({
       model,

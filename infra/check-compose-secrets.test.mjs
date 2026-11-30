@@ -36,6 +36,7 @@ const config = () => ({
         'LP_KIT_VERSION',
         'PORT',
         'PREVIEW_TOKEN_SECRET',
+        'PROVIDER_KEY_SECRET',
         'ROOT_DOMAIN',
         'WORKSPACES_DIR',
       ),
@@ -60,6 +61,7 @@ const config = () => ({
         'MAX_DEV_CONTAINERS',
         'OPENAI_API_KEY',
         'PREVIEWS_DIR',
+        'PROVIDER_KEY_SECRET',
         'ROOT_DOMAIN',
         'WORKSPACES_DIR',
         'WORKSPACES_HOST_DIR',
@@ -86,6 +88,7 @@ describe('checkCompose', () => {
       'DATABASE_URL',
       'GOOGLE_CHAT_WEBHOOK_URL',
       'NPM_TOKEN',
+      'PROVIDER_KEY_SECRET',
     ]) {
       expect(SECRETS).toHaveProperty(k);
     }
@@ -106,6 +109,9 @@ describe('checkCompose', () => {
     ['web', 'POSTGRES_PASSWORD'],
     ['worker', 'CF_API_TOKEN'],
     ['worker', 'NPM_TOKEN'],
+    ['preview-gateway', 'PROVIDER_KEY_SECRET'],
+    ['migrate', 'PROVIDER_KEY_SECRET'],
+    ['postgres', 'PROVIDER_KEY_SECRET'],
   ];
   it.each(leaks)('fails when %s receives %s', (service, key) => {
     const c = config();
@@ -118,6 +124,8 @@ describe('checkCompose', () => {
     ['web', 'BETTER_AUTH_SECRET'],
     ['preview-gateway', 'PREVIEW_TOKEN_SECRET'],
     ['migrate', 'DATABASE_URL'],
+    ['web', 'PROVIDER_KEY_SECRET'],
+    ['worker', 'PROVIDER_KEY_SECRET'],
   ])('fails when %s lacks %s', (service, key) => {
     const c = config();
     delete c.services[service].environment[key];

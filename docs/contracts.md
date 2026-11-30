@@ -37,6 +37,7 @@ export const runEventSchema; // z.discriminatedUnion('type', ...)
 //   version_created { versionId: string; number: number }
 //   contrast_adjusted { token: string /* '<group>.<name>', 1-201 */; original: #rrggbb; adjusted: #rrggbb; ratioBefore: number > 0; ratioAfter: number > 0 } (D19)
 //   contrast_fallback { token: string; original: #rrggbb; fallback: #rrggbb /* kit default value */ }                                              (D19)
+//   key_source      { provider: string /* ≤64 */; source: 'user' | 'server' }  whose API key the run's model uses (BYOK); never the key
 //   error           { message: string }
 //   done            {}
 export type RunEvent;
@@ -119,6 +120,18 @@ export function signPreviewToken(p: PreviewTokenPayload, secret: string): string
 export function verifyPreviewToken(token: string, secret: string, nowSec?: number): PreviewTokenPayload | null; // timing-safe
 export function hashToken(token: string): string;  // sha256 hex, stored in share_links.token_hash
 export function newOpaqueToken(): string;          // 32 random bytes, base64url
+
+// Bring-your-own provider keys (packages/shared/src/provider-keys.ts). See "Provider keys (BYOK)" below.
+export const PROVIDER_KEY_VERSION = 1;              // the PROVIDER_KEY_SECRET version new rows are encrypted with
+export type ProviderKeyRing = Record<number, Buffer>; // version -> 32-byte key; rotation adds a version
+export type EncryptedProviderKey = { ciphertext: string; iv: string; authTag: string; keyVersion: number }; // base64 fields
+export type ProviderKeyInfo = { provider: string; last4: string; updatedAt: string /* ISO */ }; // the only API shape of a saved key
+export const providerKeySecretSchema; // z.string() -> Buffer: exactly 32 bytes, base64; issues never echo the value
+export const providerApiKeySchema;    // trimmed printable ASCII without spaces, 20-512 chars; issues never echo the value
+export function keyLast4(plaintext: string): string;
+export function encryptProviderKey({ plaintext, userId, provider, secret: Buffer }): EncryptedProviderKey; // AES-256-GCM, random 96-bit IV
+export class ProviderKeyDecryptError extends Error {} // one fixed message: 'a saved API key could not be decrypted'
+export function decryptProviderKey(row: EncryptedProviderKey & { userId; provider }, ring: ProviderKeyRing): string; // throws ProviderKeyDecryptError
 ```
 
 ## @page-flow/db
@@ -129,7 +142,7 @@ export type Db;
 export * from './schema';   // tables below + Better Auth tables: user, session, account, verification
 // tables: projects, projectMembers, projectState, assets, briefs, pageSpecs, messages,
 //         runs, llmCalls, runEvents, versions, fileContents, githubRepos, deployments,
-//         shareLinks, aiModels, modelRoles, auditLog
+//         shareLinks, aiModels, modelRoles, auditLog, userProviderKeys
 export class AccessDeniedError extends Error {}
 export function getProjectRole(db, projectId, userId): Promise<ProjectRole | null>;
 export function assertProjectAccess(db, { projectId, userId, minRole }): Promise<ProjectRole>; // throws AccessDeniedError
@@ -185,6 +198,12 @@ export function readDevSlot(db, projectId): Promise<{ status: DevSlotStatus | nu
 // Source files from file_contents; manifest paths under public/assets/ are returned in assets (contents live in ASSETS_DIR).
 // Throws if the version is not in that project or a manifest hash has no file_contents row.
 export function readVersionFiles(db, { projectId, versionId }): Promise<{ number: number; files: Map<string, string>; assets: string[] }>;
+// BYOK (packages/db/src/provider-keys.ts). Every helper is scoped by the userId it is given: web passes the session
+// user, the worker runs.created_by. set and delete write their audit row in the same tx, with data { provider } only.
+export function getProviderKeyInfo(db, userId, provider): Promise<ProviderKeyInfo | null>;
+export function setProviderKey(db, { userId, provider, encrypted: EncryptedProviderKey, last4 }): Promise<ProviderKeyInfo>; // upsert + 'provider_key.set'
+export function deleteProviderKey(db, userId, provider): Promise<boolean>;  // false, and no audit row, when none; else 'provider_key.deleted'
+export function readEncryptedProviderKey(db, userId, provider): Promise<(EncryptedProviderKey & { userId; provider }) | null>; // worker only
 ```
 
 `projects.kit_version` is `text NOT NULL` with no default: callers always store an exact version (`kitVersionSchema`), never `latest` (D4). Old dev rows holding `latest` are not backfilled; the worker rejects them before starting a container.
@@ -205,6 +224,8 @@ Migration `0003` (the only schema change for Phases 7–11):
 
 Migration `0004_dev_slot.sql` (D26): enum `dev_slot_status` (`pending` | `dev` | `built`) and nullable `project_state.dev_slot` and `project_state.dev_slot_at` (`timestamptz`). Null until a dev session is first requested.
 
+Migration `0005_user_provider_keys.sql` (BYOK): table `user_provider_keys` (`id` uuid, `user_id` text FK `user.id` `ON DELETE CASCADE`, `provider` text, `ciphertext`, `iv`, `auth_tag` (base64 text), `key_version` integer, `last4` text, `created_at`, `updated_at`), unique on `(user_id, provider)` (`user_provider_keys_user_id_provider_uq`). Deleting a user deletes their keys.
+
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
 
@@ -212,17 +233,20 @@ Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate
 
 `audit(db, { actorId, action, projectId?, data? })` appends to `audit_log`. `actor_id` is a user id, `cli` (admin CLI) or null; `data` never holds an email, a token or client content. "Publishes" in the docs are share links (D12). `apps/web/src/lib/audit-coverage.test.ts` checks that each required action below has a writer.
 
-| Action                 | Written by                                                      | `data`                                                                                                                              |
-| ---------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `auth.sign_in`         | Better Auth `session.create.after` hook (`lib/auth.ts`)         | none; `actor_id` is the user                                                                                                        |
-| `auth.sign_in_refused` | the `user.create.before` / `session.create.before` domain check | `{ reason: 'domain' }`; the address is never stored or logged; `actor_id` is the user id when the account already exists, else null |
-| `share_link.create`    | `POST /api/projects/:id/share-links`                            | `{ linkId }`                                                                                                                        |
-| `share_link.revoke`    | `DELETE /api/projects/:id/share-links`                          | `{ linkId }`                                                                                                                        |
-| `preview.visibility`   | `PATCH /api/projects/:id/preview`                               | `{ public }`                                                                                                                        |
-| `model.change`         | admin CLI (`packages/db/src/admin.ts`)                          | `{ actor, op, ... }`                                                                                                                |
-| `member.change`        | admin CLI (`packages/db/src/admin.ts`)                          | `{ actor, op, ... }`                                                                                                                |
-| `project.create`       | `POST /api/projects`                                            | `{ slug }`                                                                                                                          |
-| `github.external_push` | `POST /api/webhooks/github`                                     | `{ after, pusher }` (GitHub login)                                                                                                  |
+| Action                           | Written by                                                                                        | `data`                                                                                                                              |
+| -------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.sign_in`                   | Better Auth `session.create.after` hook (`lib/auth.ts`)                                           | none; `actor_id` is the user                                                                                                        |
+| `auth.sign_in_refused`           | the `user.create.before` / `session.create.before` domain check                                   | `{ reason: 'domain' }`; the address is never stored or logged; `actor_id` is the user id when the account already exists, else null |
+| `share_link.create`              | `POST /api/projects/:id/share-links`                                                              | `{ linkId }`                                                                                                                        |
+| `share_link.revoke`              | `DELETE /api/projects/:id/share-links`                                                            | `{ linkId }`                                                                                                                        |
+| `preview.visibility`             | `PATCH /api/projects/:id/preview`                                                                 | `{ public }`                                                                                                                        |
+| `model.change`                   | admin CLI (`packages/db/src/admin.ts`)                                                            | `{ actor, op, ... }`                                                                                                                |
+| `member.change`                  | admin CLI (`packages/db/src/admin.ts`)                                                            | `{ actor, op, ... }`                                                                                                                |
+| `project.create`                 | `POST /api/projects`                                                                              | `{ slug }`                                                                                                                          |
+| `github.external_push`           | `POST /api/webhooks/github`                                                                       | `{ after, pusher }` (GitHub login)                                                                                                  |
+| `provider_key.set`               | `setProviderKey` (`packages/db/src/provider-keys.ts`), from `PUT /api/me/provider-keys/:provider` | `{ provider }`; `actor_id` is the user                                                                                              |
+| `provider_key.deleted`           | `deleteProviderKey` (same file), from `DELETE /api/me/provider-keys/:provider`                    | `{ provider }`; only when a key was deleted                                                                                         |
+| `provider_key.validation_failed` | `PUT /api/me/provider-keys/:provider` when the provider refuses the key (401/403)                 | `{ provider }`; not written when the provider could not be reached                                                                  |
 
 A sign-in that Google or Better Auth refuses before our hooks run (a wrong `hd` claim, a failed OAuth exchange) writes no row.
 
@@ -253,54 +277,57 @@ De-duplication: one message lists every problem not sent in the last hour (re-no
 
 ## Environment variables
 
-| Name                                                    | Used by                       | Example                                                                                                 |
-| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                                                        |
-| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                                                |
-| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                                               |
-| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                                                        |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                                                 |
-| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; other domains are refused. A full email allows only that account; comma-separate several |
-| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                                                        |
-| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                                         |
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while any of the three is unset                                          |
-| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                                             |
-| `OPENAI_API_KEY`                                        | worker only                   | optional; second provider (D13, `@ai-sdk/openai`, Responses API)                                        |
-| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                                               |
-| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                                          |
-| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers                                   |
-| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                                                         |
-| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                                           |
-| `ASSETS_HOST_DIR`                                       | worker                        | required; host path of the same folder, for bind mounts into intake containers                          |
-| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup                           |
-| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                                               |
-| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                                                         |
-| `PROJECT_TEMPLATE_DIR`                                  | worker                        | `/opt/page-flow/project-template` (default)                                                             |
-| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`                                        |
-| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                                             |
-| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                                                |
-| `PORT`                                                  | web 3000, gateway 8080        |                                                                                                         |
-| `POSTGRES_PASSWORD`                                     | postgres only                 | the password inside `DATABASE_URL`                                                                      |
-| `CF_API_TOKEN`                                          | caddy only                    | Cloudflare Zone:DNS:Edit token for the wildcard certificates                                            |
+| Name                                                    | Used by                       | Example                                                                                                              |
+| ------------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                                                                     |
+| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                                                             |
+| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                                                            |
+| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                                                                     |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                                                              |
+| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; other domains are refused. A full email allows only that account; comma-separate several              |
+| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                                                                     |
+| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                                                      |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while any of the three is unset                                                       |
+| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                                                          |
+| `OPENAI_API_KEY`                                        | worker only                   | optional; second provider (D13, `@ai-sdk/openai`, Responses API)                                                     |
+| `PROVIDER_KEY_SECRET`                                   | web, worker                   | required; exactly 32 bytes, base64 (`openssl rand -base64 32`): encrypts (web) and decrypts (worker) saved user keys |
+| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                                                            |
+| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                                                       |
+| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers                                                |
+| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                                                                      |
+| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                                                        |
+| `ASSETS_HOST_DIR`                                       | worker                        | required; host path of the same folder, for bind mounts into intake containers                                       |
+| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup                                        |
+| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                                                            |
+| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                                                                      |
+| `PROJECT_TEMPLATE_DIR`                                  | worker                        | `/opt/page-flow/project-template` (default)                                                                          |
+| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`                                                     |
+| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                                                          |
+| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                                                             |
+| `PORT`                                                  | web 3000, gateway 8080        |                                                                                                                      |
+| `POSTGRES_PASSWORD`                                     | postgres only                 | the password inside `DATABASE_URL`                                                                                   |
+| `CF_API_TOKEN`                                          | caddy only                    | Cloudflare Zone:DNS:Edit token for the wildcard certificates                                                         |
 
 Each app parses its own env with Zod at startup and fails fast. A variable is required unless marked optional or given a default (web parses on first use, so `next build` needs none). `migrate` reads only `DATABASE_URL`.
 
-Secrets and who may hold them are enforced by `infra/check-compose-secrets.mjs` (CI, P10.5): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GOOGLE_CHAT_WEBHOOK_URL` only in the worker; `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_SECRET` and `GITHUB_WEBHOOK_SECRET` only in web; `PREVIEW_TOKEN_SECRET` only in web and the gateway; `DATABASE_URL` only in web, worker, gateway and migrate; `POSTGRES_PASSWORD` only in postgres; `CF_API_TOKEN` only in caddy; `NPM_TOKEN` in no service env, only as the worker image's build secret. Any other variable whose name looks like a secret fails the check until it is added here and to the script. No service uses `env_file`, a build arg secret or a runtime secret mount.
+Secrets and who may hold them are enforced by `infra/check-compose-secrets.mjs` (CI, P10.5): `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` and `GOOGLE_CHAT_WEBHOOK_URL` only in the worker; `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_SECRET` and `GITHUB_WEBHOOK_SECRET` only in web; `PREVIEW_TOKEN_SECRET` only in web and the gateway; `PROVIDER_KEY_SECRET` only in web and the worker; `DATABASE_URL` only in web, worker, gateway and migrate; `POSTGRES_PASSWORD` only in postgres; `CF_API_TOKEN` only in caddy; `NPM_TOKEN` in no service env, only as the worker image's build secret. Any other variable whose name looks like a secret fails the check until it is added here and to the script. No service uses `env_file`, a build arg secret or a runtime secret mount.
 
 `NPM_TOKEN` is not runtime env: it is a BuildKit secret (`deploy.yml`, compose `secrets`) used only to fetch non-fixture kit versions from GitHub Packages when building the worker and `lp-runtime` images.
 
 ## Model providers (P9a.1)
 
-`apps/worker/src/agent/models.ts`: `resolveModel(db, role, aiModelId?)` returns `{ record, model }` for the model mapped to `role` in `model_roles`, or for the `ai_models` row `aiModelId` when given (a D23 retry). The row must be enabled. `buildModel({ provider, modelId }, role)` builds the SDK model without the database.
+`apps/worker/src/agent/models.ts`: `resolveModel(db, role, { userId, aiModelId?, emit? })` returns `{ record, model, keySource }` for the model mapped to `role` in `model_roles`, or for the `ai_models` row `aiModelId` when given (a D23 retry). The row must be enabled. `userId` is the run's `created_by`; the API key comes from `resolveProviderKey` (below), and with `emit` it appends a `key_source` run event. `buildModel({ provider, modelId }, role, apiKey)` (`agent/build-model.ts`) builds the SDK model from the key it is given; it reads no env and no database. Callers: the edit loop (`coder`), plan (`planner`), intake (`fast`/`vision`) and the chat summary (`fast`, no event: it runs after `done`).
 
-| `ai_models.provider` | Package             | Key (worker env)    | Notes                                                                             |
-| -------------------- | ------------------- | ------------------- | --------------------------------------------------------------------------------- |
-| `anthropic`          | `@ai-sdk/anthropic` | `ANTHROPIC_API_KEY` |                                                                                   |
-| `openai`             | `@ai-sdk/openai`    | `OPENAI_API_KEY`    | Responses API (D13)                                                               |
-| `deepseek`           | none yet            |                     | no package installed: refused for `vision` (no image input), otherwise as unknown |
-| anything else        |                     |                     | refused with `unknown provider: <provider>`                                       |
+| `ai_models.provider` | Package             | Server key (worker env) | Notes                                                                             |
+| -------------------- | ------------------- | ----------------------- | --------------------------------------------------------------------------------- |
+| `anthropic`          | `@ai-sdk/anthropic` | `ANTHROPIC_API_KEY`     |                                                                                   |
+| `openai`             | `@ai-sdk/openai`    | `OPENAI_API_KEY`        | Responses API (D13)                                                               |
+| `deepseek`           | none yet            |                         | no package installed: refused for `vision` (no image input), otherwise as unknown |
+| anything else        |                     |                         | refused with `unknown provider: <provider>`                                       |
 
-OpenAI models are wrapped so every Responses API request sends `store: false` (D25). A key is checked only when its provider is resolved. Errors name the missing variable, never a key value. A run keeps one model: the SDK's retries (`maxRetries`) repeat the same provider and model, and nothing falls back to another provider.
+OpenAI models are wrapped so every Responses API request sends `store: false` (D25). A key is checked only when its provider is resolved. Errors name the missing variable, never a key value. Each model's provider client gets a `fetch` (`redactingFetch`) that replaces the key in any non-2xx response body before the SDK turns it into an error, because those bodies reach logs and run events.
+
+Key resolution (`resolveProviderKey`): the run creator's saved key for the provider (decrypted at that moment, never cached, so each run reads and decrypts again), else the server key from the worker env, else the run fails with `No <provider> API key is available. Add your own in Settings → API keys, or ask an admin to set <VAR> on the worker.` A saved key that cannot be decrypted fails the run (`Your saved <provider> API key could not be read. Save it again in Settings → API keys.`) instead of falling back to the server key. Spend still counts against the run creator's daily budget (D8) whichever key is used. A run keeps one model: the SDK's retries (`maxRetries`) repeat the same provider and model, and nothing falls back to another provider.
 
 ### Provider smoke test in CI (P9a.2)
 
@@ -372,9 +399,28 @@ Every `/api` route except auth and the GitHub webhook answers errors as JSON `{ 
 | 409    | `slug_taken`, `conflict`                                                     | A unique value already exists                                                                          |
 | 409    | `retry_not_edit`, `retry_not_failed`, `retry_not_latest`, `retry_no_message` | Retry checks (D23, below)                                                                              |
 | 413    | `too_large`                                                                  | Upload over the size limit                                                                             |
+| 422    | `key_invalid`                                                                | `PUT /api/me/provider-keys/:provider`: the provider refused the key (401/403)                          |
+| 429    | `rate_limited`                                                               | `PUT /api/me/provider-keys/:provider` over 5 per minute per user (`Retry-After` header)                |
+| 502    | `key_check_unavailable`                                                      | `PUT /api/me/provider-keys/:provider`: the provider could not be reached or answered another error     |
 | 415    | `unsupported_media_type`, `unsupported_file_type`                            | Not `application/json` (or multipart for uploads); an upload whose bytes sniff as no allowed type      |
 | 422    | `model_unavailable`, `model_same`                                            | Retry model checks (D23)                                                                               |
 | 500    | `internal_error`                                                             | Anything else; the cause is logged, never returned                                                     |
+
+## Provider keys (BYOK)
+
+Each signed-in user may save one API key per provider in `AI_PROVIDERS` (`anthropic`, `openai`) under Settings → API keys (`/settings/api-keys`). A run uses the key of `runs.created_by` (see Key resolution above).
+
+| Method and path                          | Answer                                                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/me/provider-keys/:provider`    | 200 `ProviderKeyInfo`, or 404 `not_found` when none is saved                                                       |
+| `PUT /api/me/provider-keys/:provider`    | body `{ apiKey }` (`providerApiKeySchema`, strict); checks the key, then 200 `ProviderKeyInfo` (insert or replace) |
+| `DELETE /api/me/provider-keys/:provider` | 204, or 404 `not_found` when none is saved                                                                         |
+
+- All three need a session and act only on the session user's own row; there is no user id in the path, so one user can never read or delete another's key. An unknown provider is 404 `not_found`. `PUT` and `DELETE` go through `route()`'s Origin and JSON checks.
+- Every response about a key is exactly `{ provider, last4, updatedAt }`. The plaintext key never reaches a response, a log, an error, an audit row, a run event or a prompt.
+- `PUT` order: rate limit (5 per minute per user, in the web process's memory, `apps/web/src/lib/rate-limit.ts`; 429 `rate_limited`), then one free provider call with a 10 s timeout whose body is never read (Anthropic `GET /v1/models?limit=1`, OpenAI `GET /v1/models`): 2xx saves, 401/403 is 422 `key_invalid` plus a `provider_key.validation_failed` audit row, anything else is 502 `key_check_unavailable` and saves nothing.
+- Storage: AES-256-GCM with `PROVIDER_KEY_SECRET` and a random 96-bit IV; the additional authenticated data binds the row to its `user_id`, `provider` and `key_version`, so a row copied to another user or provider does not decrypt. Only web encrypts and only the worker decrypts.
+- Rotation (not built yet): add the new secret as version 2 of the key ring, re-encrypt rows lazily or in a one-off job, then drop version 1. `key_version` on each row says which secret it needs.
 
 ## Retry on another model (P6.7, D23)
 

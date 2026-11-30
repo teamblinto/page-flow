@@ -18,6 +18,8 @@ export const SECRETS = {
   BETTER_AUTH_SECRET: { allowed: ['web'], required: ['web'] },
   GOOGLE_CLIENT_SECRET: { allowed: ['web'], required: ['web'] },
   GITHUB_WEBHOOK_SECRET: { allowed: ['web'], required: ['web'] },
+  // Encrypts (web) and decrypts (worker) users' saved provider keys; nothing else may hold it.
+  PROVIDER_KEY_SECRET: { allowed: ['web', 'worker'], required: ['web', 'worker'] },
   PREVIEW_TOKEN_SECRET: {
     allowed: ['web', 'preview-gateway'],
     required: ['web', 'preview-gateway'],

@@ -17,6 +17,7 @@ const testEnv = {
   WORKSPACES_DIR: '/tmp/ws',
   ASSETS_DIR: '/tmp/assets',
   LP_KIT_VERSION: '0.0.0-fixture',
+  PROVIDER_KEY_SECRET: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
 };
 const url = process.env.TEST_DATABASE_URL;
 // The real DB only for the sign-in round trip.

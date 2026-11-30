@@ -145,7 +145,10 @@ export async function runIntake(opts: {
     .orderBy(desc(briefs.revision))
     .limit(1);
 
-  const { record, model } = await resolveModel(db, images.length ? 'vision' : 'fast');
+  const { record, model } = await resolveModel(db, images.length ? 'vision' : 'fast', {
+    userId: run.createdBy,
+    emit,
+  });
   await db
     .update(runs)
     .set({ model: `${record.provider}/${record.modelId}` })

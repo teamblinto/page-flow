@@ -222,7 +222,14 @@ export async function handleRun(
   }
   // After the lease is released: it writes no workspace files, so the next edit need not wait for it.
   // It logs its own failure and never throws.
-  if (refreshSummary) await refreshChatSummary({ db, log, runId, projectId: project.id });
+  if (refreshSummary)
+    await refreshChatSummary({
+      db,
+      log,
+      runId,
+      projectId: project.id,
+      userId: run.createdBy,
+    });
 }
 
 export async function failOrphanedRuns(ctx: Ctx): Promise<void> {

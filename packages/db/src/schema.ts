@@ -447,3 +447,24 @@ export const auditLog = pgTable(
     index('audit_log_created_at_idx').on(t.createdAt),
   ],
 );
+
+// Bring-your-own provider keys: AES-256-GCM under PROVIDER_KEY_SECRET (`key_version`), base64 fields.
+// Only web (encrypt) and the worker (decrypt) can read them; `last4` is the only part ever shown again.
+export const userProviderKeys = pgTable(
+  'user_provider_keys',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    ciphertext: text('ciphertext').notNull(),
+    iv: text('iv').notNull(),
+    authTag: text('auth_tag').notNull(),
+    keyVersion: integer('key_version').notNull(),
+    last4: text('last4').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [unique('user_provider_keys_user_id_provider_uq').on(t.userId, t.provider)],
+);

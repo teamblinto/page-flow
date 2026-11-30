@@ -122,6 +122,7 @@ One agent loop with a fixed toolset. Jobs differ only in prompt, tools and model
 - OpenAI means its current coding model through the Responses API. DeepSeek serves text roles only; it has no image input.
 - A model is enabled for a role only after it passes the eval set (golden briefs and scripted edits; build pass rate, schema validity, steps, cost, latency).
 - On errors, retry the same provider. Switching provider restarts the run from the base version.
+- Keys (BYOK): a run uses its creator's own key for the provider, saved under Settings → API keys, else the team's server key from the worker env, else it fails and says how to fix that. The run records which (`user` or `server`) as a `key_source` event, never the key.
 - Every model call is logged in `llm_calls` with tokens, cost and latency.
 
 ## Live preview and visual editor
@@ -184,16 +185,16 @@ The main threat is untrusted content (client documents, generated code) steering
 
 **Access.** Google Workspace sign-in only. Roles are `admin`, `member` and `viewer`. One helper checks project membership on every route and every job. Clients get share links, not accounts. Sign-ins, share links, publishes and model changes go to an audit log.
 
-| Threat                                    | Control                                                                                                                                                                                                                                                                                                  |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Generated code acts as the signed-in user | Preview on a separate origin in a sandboxed iframe; session cookie with the `__Host-` prefix; the API rejects any write whose `Origin` is not the app; JSON bodies only; no side effects on GET                                                                                                          |
-| Prompt injection from client material     | No shell and no network tool; path allow-list; ESLint bans network and eval APIs in custom sections; a Content Security Policy set by the gateway; an engineer reviews non-kit code before a release                                                                                                     |
-| A project container attacks the host      | Non-root, read-only root, no capabilities, memory and process caps; an internal network of its own (only the gateway joins) with no internet, no route to Postgres and no other project; no secrets inside; the live workspace is mounted read-only and the worker never follows a symlink in it (P10.7) |
-| Docker control is abused                  | The socket proxy sits on a network only the worker can reach; the worker is treated as root on the host; uploads are parsed in a one-shot container, not in the worker                                                                                                                                   |
-| Secrets leak                              | Provider keys and the GitHub App key exist only in the worker's environment; the browser holds only its session cookie                                                                                                                                                                                   |
-| Preview links leak                        | Private by default; opaque, revocable, expiring tokens; `noindex`; token stripped from the URL after first load                                                                                                                                                                                          |
-| Malicious uploads                         | Size limits, type sniffing, images re-encoded, SVGs sanitised, files served only through authenticated routes                                                                                                                                                                                            |
-| Runaway AI spend                          | Step limit, per-run and per-user budgets, daily spend alert                                                                                                                                                                                                                                              |
+| Threat                                    | Control                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Generated code acts as the signed-in user | Preview on a separate origin in a sandboxed iframe; session cookie with the `__Host-` prefix; the API rejects any write whose `Origin` is not the app; JSON bodies only; no side effects on GET                                                                                                                                                                                          |
+| Prompt injection from client material     | No shell and no network tool; path allow-list; ESLint bans network and eval APIs in custom sections; a Content Security Policy set by the gateway; an engineer reviews non-kit code before a release                                                                                                                                                                                     |
+| A project container attacks the host      | Non-root, read-only root, no capabilities, memory and process caps; an internal network of its own (only the gateway joins) with no internet, no route to Postgres and no other project; no secrets inside; the live workspace is mounted read-only and the worker never follows a symlink in it (P10.7)                                                                                 |
+| Docker control is abused                  | The socket proxy sits on a network only the worker can reach; the worker is treated as root on the host; uploads are parsed in a one-shot container, not in the worker                                                                                                                                                                                                                   |
+| Secrets leak                              | Server provider keys and the GitHub App key exist only in the worker's environment; the browser holds only its session cookie. A user's own provider key (BYOK) passes through web once, to be checked with the provider and encrypted with `PROVIDER_KEY_SECRET` (web and worker only); only the worker decrypts it, at the moment of use. Neither app logs, returns or prompts with it |
+| Preview links leak                        | Private by default; opaque, revocable, expiring tokens; `noindex`; token stripped from the URL after first load                                                                                                                                                                                                                                                                          |
+| Malicious uploads                         | Size limits, type sniffing, images re-encoded, SVGs sanitised, files served only through authenticated routes                                                                                                                                                                                                                                                                            |
+| Runaway AI spend                          | Step limit, per-run and per-user budgets, daily spend alert                                                                                                                                                                                                                                                                                                                              |
 
 ## Data model
 
@@ -211,6 +212,7 @@ One Postgres database. JSONB is used where the shape belongs to the AI or to a s
 | `github_repos`, `deployments`, `share_links` | Repo per project; preview builds; client links stored as token hashes          |
 | `ai_models`, `model_roles`                   | Model registry and the model for each role                                     |
 | `audit_log`                                  | Who did what                                                                   |
+| `user_provider_keys`                         | Each user's own provider API keys, encrypted (BYOK); only the last 4 shown     |
 
 User tables belong to Better Auth. The component catalogue is not in the database; it ships inside each `lp-kit` version.
 
@@ -236,8 +238,9 @@ REST route handlers under `/api`, validated with Zod, cookie session, project ac
 | `POST` and `DELETE /api/projects/:id/share-links`                | Create or revoke client links                                                            |
 | `GET /api/preview-auth`                                          | Team-member token for a private preview; the host is checked against the user's projects |
 | `POST /api/webhooks/github`                                      | Push events, signature verified                                                          |
+| `GET`, `PUT` and `DELETE /api/me/provider-keys/:provider`        | The signed-in user's own provider key: masked view, check and save, remove               |
 
-Run events on the stream: `status`, `text_delta`, `tool_call`, `tool_result`, `file_diff`, `check_result`, `version_created`, `error`, `done`.
+Run events on the stream: `status`, `text_delta`, `tool_call`, `tool_result`, `file_diff`, `check_result`, `version_created`, `key_source`, `error`, `done`.
 
 ## Operations
 

@@ -252,7 +252,11 @@ export async function runEditAgent(opts: {
 }): Promise<{ state: ToolState; text: string }> {
   const { db, run, project, root, emit } = opts;
   // Resolved once: the run keeps this model even if model_roles changes while it runs (D23).
-  const { record, model } = await resolveModel(db, 'coder', run.aiModelId ?? undefined);
+  const { record, model } = await resolveModel(db, 'coder', {
+    aiModelId: run.aiModelId ?? undefined,
+    userId: run.createdBy,
+    emit,
+  });
   await db
     .update(runs)
     .set({ model: `${record.provider}/${record.modelId}`, aiModelId: record.id })

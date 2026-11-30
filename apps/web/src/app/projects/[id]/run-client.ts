@@ -39,6 +39,10 @@ export function describe(e: RunEvent): string | null {
       return `Contrast: ${e.token} ${e.original} → ${e.adjusted} (${e.ratioBefore.toFixed(2)}:1 → ${e.ratioAfter.toFixed(2)}:1)`;
     case 'contrast_fallback':
       return `Contrast: ${e.token} ${e.original} replaced by kit default ${e.fallback}`;
+    case 'key_source':
+      return e.source === 'user'
+        ? `Using your ${e.provider} key`
+        : `Using the server ${e.provider} key`;
     case 'error':
       return `Error: ${e.message}`;
     default:

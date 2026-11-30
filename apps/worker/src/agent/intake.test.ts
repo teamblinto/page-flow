@@ -142,7 +142,10 @@ describe.skipIf(!url)('intake run', () => {
       errors: expect.arrayContaining([expect.stringMatching(/^attempt 1 of 4/)]),
     });
     expect(events.at(-2)).toEqual({ type: 'status', status: 'succeeded' });
-    expect(fake.resolveModel).toHaveBeenCalledWith(db, 'fast');
+    expect(fake.resolveModel).toHaveBeenCalledWith(db, 'fast', {
+      userId,
+      emit: expect.any(Function),
+    });
     expect(fake.parseUploads).not.toHaveBeenCalled();
     expect(run.steps).toBe(2);
   });
@@ -226,7 +229,10 @@ describe.skipIf(!url)('intake run', () => {
     await go(runId);
 
     expect((await result(projectId, runId)).run.status).toBe('succeeded');
-    expect(fake.resolveModel).toHaveBeenCalledWith(db, 'vision');
+    expect(fake.resolveModel).toHaveBeenCalledWith(db, 'vision', {
+      userId,
+      emit: expect.any(Function),
+    });
     const parts = model.doGenerateCalls[0]!.prompt.at(-1)!.content as {
       type: string;
       mediaType?: string;

@@ -29,6 +29,7 @@ Tick a box only after you see the expected result. If a step fails, stop there: 
     -H "x-api-key: $(grep -oP '^ANTHROPIC_API_KEY=\K.*' .env)" -H 'anthropic-version: 2023-06-01'
   ```
   Expected: `200`.
+- [ ] `PROVIDER_KEY_SECRET` is 32 bytes, base64 (`openssl rand -base64 32`), and in the company password manager: losing it makes every saved user API key unreadable
 - [ ] `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG`, `GITHUB_WEBHOOK_SECRET`
 - [ ] `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_WORKSPACE_DOMAIN` (the real Workspace domain)
 - [ ] `GOOGLE_CHAT_WEBHOOK_URL` (section 5 needs it)

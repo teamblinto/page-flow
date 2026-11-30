@@ -62,6 +62,7 @@ describe.skipIf(!url)('/api/projects/:id/assets', () => {
       WORKSPACES_DIR: '/tmp/ws',
       ASSETS_DIR: assetsDir,
       LP_KIT_VERSION: '1.4.0',
+      PROVIDER_KEY_SECRET: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
     }))
       vi.stubEnv(k, v);
     const otherId = randomUUID();
