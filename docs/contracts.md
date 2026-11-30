@@ -253,35 +253,35 @@ De-duplication: one message lists every problem not sent in the last hour (re-no
 
 ## Environment variables
 
-| Name                                                    | Used by                       | Example                                                                         |
-| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                                |
-| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                        |
-| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                       |
-| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                                |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                         |
-| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; other domains are refused. A full email allows only that account |
-| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                                |
-| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                 |
-| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while any of the three is unset                  |
-| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                     |
-| `OPENAI_API_KEY`                                        | worker only                   | optional; second provider (D13, `@ai-sdk/openai`, Responses API)                |
-| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                       |
-| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                  |
-| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers           |
-| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                                 |
-| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                   |
-| `ASSETS_HOST_DIR`                                       | worker                        | required; host path of the same folder, for bind mounts into intake containers  |
-| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup   |
-| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                       |
-| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                                 |
-| `PROJECT_TEMPLATE_DIR`                                  | worker                        | `/opt/page-flow/project-template` (default)                                     |
-| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`                |
-| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                     |
-| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                        |
-| `PORT`                                                  | web 3000, gateway 8080        |                                                                                 |
-| `POSTGRES_PASSWORD`                                     | postgres only                 | the password inside `DATABASE_URL`                                              |
-| `CF_API_TOKEN`                                          | caddy only                    | Cloudflare Zone:DNS:Edit token for the wildcard certificates                    |
+| Name                                                    | Used by                       | Example                                                                                                 |
+| ------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                          | web, worker, gateway, migrate | `postgres://pageflow:...@postgres:5432/pageflow`                                                        |
+| `ROOT_DOMAIN`                                           | web, worker, gateway          | `example.com` → `app.`, `<slug>.dev.`, `<slug>.preview.`                                                |
+| `APP_URL`                                               | web, gateway, worker          | `https://app.example.com`                                                                               |
+| `BETTER_AUTH_SECRET`                                    | web                           | 32+ random bytes                                                                                        |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`              | web                           | Google OAuth client (Internal audience)                                                                 |
+| `GOOGLE_WORKSPACE_DOMAIN`                               | web                           | `example.com`; other domains are refused. A full email allows only that account; comma-separate several |
+| `PREVIEW_TOKEN_SECRET`                                  | web, gateway                  | 32+ random bytes                                                                                        |
+| `GITHUB_WEBHOOK_SECRET`                                 | web                           |                                                                                                         |
+| `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_ORG` | worker                        | optional; the GitHub jobs skip while any of the three is unset                                          |
+| `ANTHROPIC_API_KEY`                                     | worker only                   | optional at startup; a run fails without it                                                             |
+| `OPENAI_API_KEY`                                        | worker only                   | optional; second provider (D13, `@ai-sdk/openai`, Responses API)                                        |
+| `DOCKER_HOST`                                           | worker                        | `tcp://docker-proxy:2375`                                                                               |
+| `WORKSPACES_DIR`                                        | web, worker                   | `/srv/workspaces` (path inside our containers)                                                          |
+| `WORKSPACES_HOST_DIR`                                   | worker                        | host path of the same folder, for bind mounts into project containers                                   |
+| `PREVIEWS_DIR`                                          | worker (rw), gateway (ro)     | `/srv/previews`                                                                                         |
+| `ASSETS_DIR`                                            | web (rw), worker (ro)         | `/srv/assets`                                                                                           |
+| `ASSETS_HOST_DIR`                                       | worker                        | required; host path of the same folder, for bind mounts into intake containers                          |
+| `LP_RUNTIME_IMAGE`                                      | worker                        | default `lp-runtime`; repository only, a tag or digest is rejected at startup                           |
+| `INTAKE_IMAGE`                                          | worker                        | `page-flow-intake:latest`; required (D15)                                                               |
+| `KITS_DIR`                                              | worker                        | `/opt/page-flow/kits` (default)                                                                         |
+| `PROJECT_TEMPLATE_DIR`                                  | worker                        | `/opt/page-flow/project-template` (default)                                                             |
+| `LP_KIT_VERSION`                                        | web                           | `1.4.0`; required, exact semver, equals `current` in `kits.json`                                        |
+| `MAX_DEV_CONTAINERS`                                    | worker                        | default `2`                                                                                             |
+| `GOOGLE_CHAT_WEBHOOK_URL`                               | worker                        | optional                                                                                                |
+| `PORT`                                                  | web 3000, gateway 8080        |                                                                                                         |
+| `POSTGRES_PASSWORD`                                     | postgres only                 | the password inside `DATABASE_URL`                                                                      |
+| `CF_API_TOKEN`                                          | caddy only                    | Cloudflare Zone:DNS:Edit token for the wildcard certificates                                            |
 
 Each app parses its own env with Zod at startup and fails fast. A variable is required unless marked optional or given a default (web parses on first use, so `next build` needs none). `migrate` reads only `DATABASE_URL`.
 

@@ -6,11 +6,18 @@ import { getDb } from './db';
 import { env } from './env';
 
 // A full address (you@gmail.com) allows exactly that account; otherwise any address in the domain.
+/** Comma-separated rules; each is a domain (`example.com`) or one exact account (`me@gmail.com`). */
 export function emailAllowed(rule: string, email: string): boolean {
-  const r = rule.toLowerCase();
   const e = email.toLowerCase();
-  return r.includes('@') ? e === r : e.endsWith(`@${r}`);
+  return rules(rule).some((r) => (r.includes('@') ? e === r : e.endsWith(`@${r}`)));
 }
+
+const rules = (rule: string) =>
+  rule
+    .toLowerCase()
+    .split(',')
+    .map((r) => r.trim())
+    .filter(Boolean);
 
 /** Records a sign-in refused by GOOGLE_WORKSPACE_DOMAIN. The address is never stored or logged. */
 async function refused(userId: string | null): Promise<false> {
@@ -27,8 +34,9 @@ function createAuth() {
   const e = env();
   const secure = e.APP_URL.startsWith('https://');
   const allowedEmail = (email: string) => emailAllowed(e.GOOGLE_WORKSPACE_DOMAIN, email);
-  // Personal Google accounts carry no `hd` claim, so it is only sent for a domain rule.
-  const hd = e.GOOGLE_WORKSPACE_DOMAIN.includes('@') ? undefined : e.GOOGLE_WORKSPACE_DOMAIN;
+  // Personal Google accounts carry no `hd` claim, so it is only sent for a single domain rule.
+  const only = rules(e.GOOGLE_WORKSPACE_DOMAIN);
+  const hd = only.length === 1 && !only[0]!.includes('@') ? only[0] : undefined;
 
   return betterAuth({
     baseURL: e.APP_URL,
