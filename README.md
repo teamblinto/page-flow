@@ -139,7 +139,7 @@ for r in planner coder vision; do $A role:map --role $r --provider anthropic --m
 $A role:map --role fast --provider anthropic --model claude-haiku-5-5
 ```
 
-**On the VPS** (production, real certificates and DNS), as the deploy user in `/srv/page-flow`. The deploy copies the three scripts to `infra/e2e/`, and the host needs Node 22 or later:
+**On the VPS** (production, real certificates and DNS), as the deploy user in `/srv/page-flow`. Follow [`infra/e2e/GATE_CHECKLIST.md`](infra/e2e/GATE_CHECKLIST.md) for the order, the expected output, the prerequisites and the manual checks. The deploy copies the three scripts to `infra/e2e/`, and the host needs Node 22 or later:
 
 ```sh
 node infra/e2e/golden-path.mjs --env-file .env --max-usd 3

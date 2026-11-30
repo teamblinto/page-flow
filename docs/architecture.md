@@ -304,6 +304,7 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 | D25 | OpenAI Responses API `store` (data retention on OpenAI's side)                            | Project owner (BinaryBeast007) | Before OpenAI is used         | decided (2026-11-27, delegated)                                                  |
 | D26 | No free dev slot: evict or fall back, and how web learns it (P8.4)                        | Project owner (BinaryBeast007) | Before P12                    | decided (2026-11-27, delegated)                                                  |
 | D27 | Share link scope: one version or every version of the project (P10.7 F2)                  | Project owner (BinaryBeast007) | Before the first client share | deferred (2026-11-28): interim scope in contracts; before the first client share |
+| D28 | Kit the production MVP gate runs on: `0.0.0-fixture` or a published `lp-kit`              | Project owner (BinaryBeast007) | Before P12 on the VPS         | open (2026-11-29)                                                                |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 
