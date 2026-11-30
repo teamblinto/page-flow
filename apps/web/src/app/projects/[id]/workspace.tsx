@@ -170,6 +170,7 @@ export function Workspace({
             slug={sharing.slug}
             rootDomain={sharing.rootDomain}
             canRestore={sharing.role !== 'viewer'}
+            active={tab === 'history'}
           />
         </div>
         {sharing.role === 'admin' && (

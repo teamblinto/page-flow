@@ -6,7 +6,7 @@ const TTL_MS = 30_000;
 const UUID_RE = /^[0-9a-f-]{36}$/i;
 const CACHE_MAX = 1000; // keys come from Host headers and cookies, so cap the map against junk floods
 
-/** ~30 s memo per key, keeping DB load tiny. Revocations and visibility changes apply within TTL_MS. */
+/** ~30 s memo per key, keeping DB load tiny. Visibility changes apply within TTL_MS. */
 function cached<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
   const cache = new Map<string, { value: T; at: number }>();
   return async (key) => {
@@ -31,7 +31,8 @@ export function createLookups(db: Db) {
     return row ?? null;
   });
 
-  const shareLinkActive = cached(async (linkId) => {
+  // Not memoised: a revoked share link must stop working at once (P8.2). One primary-key lookup per request.
+  async function shareLinkActive(linkId: string) {
     if (!UUID_RE.test(linkId)) return false;
     const [row] = await db
       .select({ id: shareLinks.id })
@@ -39,7 +40,7 @@ export function createLookups(db: Db) {
       .where(and(eq(shareLinks.id, linkId), active(new Date())))
       .limit(1);
     return row !== undefined;
-  });
+  }
 
   async function findShareLink(slug: string, token: string) {
     const [row] = await db
