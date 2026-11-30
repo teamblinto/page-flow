@@ -21,8 +21,9 @@ import { SyncBadge } from './sync-badge';
 import { syncStatus } from './sync-status';
 import { Workspace } from './workspace';
 
-export default async function ProjectPage({ params }: PageProps<'/projects/[id]'>) {
+export default async function ProjectPage({ params, searchParams }: PageProps<'/projects/[id]'>) {
   const { id } = await params;
+  const { tab } = await searchParams;
   const session = await getSession(await headers());
   if (!session) redirect(`/sign-in?next=/projects/${encodeURIComponent(id)}`);
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
@@ -122,6 +123,7 @@ export default async function ProjectPage({ params }: PageProps<'/projects/[id]'
     <Workspace
       projectId={project.id}
       projectName={project.name}
+      initialTab={typeof tab === 'string' ? tab : undefined}
       runKinds={[...RUN_KINDS]}
       plan={spec ? { id: spec.id, spec: spec.plan, contrast } : null}
       sharing={{
