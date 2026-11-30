@@ -17,11 +17,14 @@ export function HistoryPanel({
   slug,
   rootDomain,
   canRestore,
+  active,
 }: {
   projectId: string;
   slug: string;
   rootDomain: string;
   canRestore: boolean;
+  /** The pane stays mounted, so reload each time it is shown: runs add versions meanwhile. */
+  active: boolean;
 }) {
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -37,8 +40,8 @@ export function HistoryPanel({
   );
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (active) void load();
+  }, [active, load]);
 
   async function restore(n: number) {
     if (!window.confirm(`Restore version ${n}? This saves it as a new version.`)) return;
