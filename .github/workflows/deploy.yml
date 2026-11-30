@@ -1,50 +1,93 @@
 name: Deploy
 
+# Production deploys only after CI passed on a push to main. Manual runs: `deploy` (main only)
+# or `rollback` to the previous release. Runbook: infra/deploy/README.md.
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
 
-concurrency: deploy
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+       && github.event.workflow_run.event == 'push')
+      || (github.event_name == 'workflow_dispatch'
+       && (inputs.action == 'rollback' || github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+      DIR: /srv/page-flow
     steps:
+      - name: SSH setup
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/id_deploy && printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf 'Host *\n  IdentityFile ~/.ssh/id_deploy\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' > ~/.ssh/config
+
+      - name: Rollback
+        if: inputs.action == 'rollback'
+        run: ssh "$TARGET" "$DIR/infra/deploy/deploy.sh rollback"
+
       - uses: actions/checkout@v4
+        if: inputs.action != 'rollback'
+        with:
+          ref: ${{ env.SHA }}
       - uses: docker/setup-buildx-action@v3
+        if: inputs.action != 'rollback'
 
       - name: Build images
-        # Only a BuildKit secret: the token never reaches a layer, build arg or runtime env.
+        if: inputs.action != 'rollback'
+        # NPM_TOKEN is only a BuildKit secret: never a layer, build arg or runtime env.
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          TAG=${SHA::12}
+          B="docker buildx build --load --label com.page-flow=1 --secret id=NPM_TOKEN,env=NPM_TOKEN"
           for t in web worker preview-gateway migrate; do
-            docker buildx build --load --secret id=NPM_TOKEN,env=NPM_TOKEN --target "$t" \
-              -t "page-flow/$t:latest" .
+            $B --target "$t" -t "page-flow/$t:$TAG" .
           done
-          docker buildx build --load -t page-flow/caddy:latest infra/caddy
-          docker buildx build --load -t page-flow-intake:latest infra/intake-image
+          $B -t page-flow-intake:latest infra/intake-image
           for v in $(jq -r '.supported[]' infra/kits.json); do
-            docker buildx build --load --secret id=NPM_TOKEN,env=NPM_TOKEN \
-              --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
+            $B --build-arg KIT_VERSION="$v" -t "lp-runtime:$v" infra/lp-runtime
           done
-          docker save page-flow/web page-flow/worker page-flow/preview-gateway page-flow/migrate \
-            page-flow/caddy lp-runtime page-flow-intake | gzip > images.tar.gz
 
-      - name: Copy to VPS
-        env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+      - name: Ship images and config
+        if: inputs.action != 'rollback'
         run: |
-          install -m 600 /dev/null ~/.ssh_key && printf '%s\n' "$SSH_KEY" > ~/.ssh_key
-          SSH="ssh -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
-          SCP="scp -i $HOME/.ssh_key -o StrictHostKeyChecking=accept-new"
-          $SSH "$TARGET" 'mkdir -p /srv/page-flow/infra/backup /srv/page-flow/infra/e2e'
-          $SCP images.tar.gz compose.yaml "$TARGET:/srv/page-flow/"
-          $SCP infra/backup/backup.sh infra/backup/docker-prune.sh "$TARGET:/srv/page-flow/infra/backup/"
-          $SCP infra/e2e/lib.mjs infra/e2e/golden-path.mjs infra/e2e/drills.mjs "$TARGET:/srv/page-flow/infra/e2e/"
-          $SSH "$TARGET" 'set -e; cd /srv/page-flow
-            gunzip -c images.tar.gz | docker load && rm images.tar.gz
-            docker compose run --rm migrate
-            docker compose up -d --no-build --remove-orphans
-            docker image prune -f'
+          TAG=${SHA::12}
+          ssh "$TARGET" "mkdir -p $DIR/infra/deploy $DIR/infra/e2e"
+          scp compose.yaml "$TARGET:$DIR/"
+          scp infra/deploy/deploy.sh "$TARGET:$DIR/infra/deploy/"
+          scp infra/e2e/lib.mjs infra/e2e/golden-path.mjs infra/e2e/drills.mjs "$TARGET:$DIR/infra/e2e/"
+          docker save page-flow/web:$TAG page-flow/worker:$TAG page-flow/preview-gateway:$TAG \
+            page-flow/migrate:$TAG page-flow-intake lp-runtime | gzip -1 | ssh "$TARGET" 'gunzip | docker load'
+
+      - name: Deploy (health-gated, auto-rollback)
+        if: inputs.action != 'rollback'
+        run: ssh "$TARGET" "$DIR/infra/deploy/deploy.sh ${SHA::12}"
+
+      - name: Public health check
+        run: curl -fsS --retry 6 --retry-delay 5 --retry-all-errors --max-time 10 "${{ vars.APP_URL }}/api/health"
