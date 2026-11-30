@@ -1,0 +1,9 @@
+# Site block for the shared edge (kido-caddy). Installed by hand as root, once:
+#   install -m 0644 infra/deploy/page-flow.caddy /etc/kido/caddy-sites.d/page-flow.caddy
+#   docker restart kido-caddy-1
+# web publishes on the docker0 gateway (WEB_BIND/WEB_PORT in /srv/page-flow/.env). No `encode`:
+# Next compresses itself, and encoding here would buffer the SSE run stream.
+landing.blinto.co {
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy 172.17.0.1:3410
+}

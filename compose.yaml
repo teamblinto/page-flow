@@ -15,7 +15,11 @@ x-env: &env
   APP_URL: ${APP_URL}
 
 services:
+  # Standalone edge, for a host where page-flow owns 80/443. Off by default: on the shared VPS the
+  # host's existing edge (kido-caddy) terminates TLS and proxies to web's published port
+  # (infra/deploy/README.md). Enable with `--profile standalone-edge`.
   caddy:
+    profiles: [standalone-edge]
     build:
       context: infra/caddy
       args:
@@ -40,8 +44,13 @@ services:
   web:
     <<: *node
     build: { context: ., target: web }
-    image: page-flow/web:latest
+    image: page-flow/web:${IMAGE_TAG:-latest}
     mem_limit: 400m
+    cpus: 1.0
+    # The edge proxy reaches web here. Loopback by default; the shared VPS binds the docker0
+    # gateway so the edge container can reach it (infra/deploy/README.md).
+    ports:
+      - '${WEB_BIND:-127.0.0.1}:${WEB_PORT:-3000}:3000'
     environment:
       <<: *env
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
@@ -78,8 +87,9 @@ services:
     <<: *node
     # NPM_TOKEN is needed only for kit versions fetched from GitHub Packages.
     build: { context: ., target: worker, secrets: [NPM_TOKEN] }
-    image: page-flow/worker:latest
+    image: page-flow/worker:${IMAGE_TAG:-latest}
     mem_limit: 700m
+    cpus: 1.5
     # Two minutes of drain plus time for aborted runs to record their failure (jobs/drain.ts).
     stop_grace_period: 150s
     environment:
@@ -113,8 +123,9 @@ services:
   preview-gateway:
     <<: *node
     build: { context: ., target: preview-gateway }
-    image: page-flow/preview-gateway:latest
+    image: page-flow/preview-gateway:${IMAGE_TAG:-latest}
     mem_limit: 150m
+    cpus: 0.5
     environment:
       <<: *env
       PREVIEW_TOKEN_SECRET: ${PREVIEW_TOKEN_SECRET}
@@ -146,7 +157,7 @@ services:
 
   migrate:
     build: { context: ., target: migrate }
-    image: page-flow/migrate:latest
+    image: page-flow/migrate:${IMAGE_TAG:-latest}
     init: true
     restart: 'no'
     logging: *logging
@@ -161,6 +172,7 @@ services:
     restart: unless-stopped
     logging: *logging
     mem_limit: 1g
+    cpus: 1.0
     environment:
       POSTGRES_USER: pageflow
       POSTGRES_DB: pageflow
@@ -180,6 +192,9 @@ services:
     restart: unless-stopped
     logging: *logging
     mem_limit: 50m
+    # Under a userns-remapped dockerd, container root cannot open the host socket; this one
+    # service opts out. No effect where remapping is off.
+    userns_mode: host
     environment:
       CONTAINERS: 1
       POST: 1
