@@ -36,6 +36,13 @@
       "when": 1795778145714,
       "tag": "0004_dev_slot",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796035972228,
+      "tag": "0005_user_provider_keys",
+      "breakpoints": true
     }
   ]
 }

@@ -18,6 +18,7 @@ const testEnv = {
   WORKSPACES_DIR: '/tmp/ws',
   ASSETS_DIR: '/tmp/assets',
   LP_KIT_VERSION: '1.4.0',
+  PROVIDER_KEY_SECRET: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
 };
 
 describe('LP_KIT_VERSION env', () => {

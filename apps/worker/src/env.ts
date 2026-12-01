@@ -1,3 +1,4 @@
+import { providerKeySecretSchema } from '@page-flow/shared';
 import { z } from 'zod';
 
 const optional = z
@@ -20,6 +21,8 @@ const schema = z.object({
   ROOT_DOMAIN: z.string().min(1),
   ANTHROPIC_API_KEY: optional,
   OPENAI_API_KEY: optional,
+  /** 32 bytes, base64: decrypts users' saved provider keys (BYOK). Never logged. */
+  PROVIDER_KEY_SECRET: providerKeySecretSchema,
   DOCKER_HOST: z.string().min(1),
   WORKSPACES_DIR: z.string().min(1),
   WORKSPACES_HOST_DIR: z.string().min(1),

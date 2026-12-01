@@ -1,4 +1,4 @@
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -22,13 +22,22 @@ export default async function ProjectsPage() {
         >
           <Wordmark />
         </Link>
-        <span
-          role="img"
-          title={email}
-          aria-label={`Signed in as ${name || email}`}
-          className="bg-secondary text-secondary-foreground flex size-8 items-center justify-center rounded-full text-xs font-semibold uppercase"
-        >
-          {(name || email).charAt(0)}
+        <span className="flex items-center gap-2">
+          <Link
+            href="/settings/api-keys"
+            className="text-muted-foreground hover:text-foreground hover:bg-accent focus-visible:ring-ring/50 flex h-8 items-center gap-1.5 rounded-md px-2 text-sm outline-none focus-visible:ring-[3px]"
+          >
+            <KeyRound className="size-4" aria-hidden />
+            API keys
+          </Link>
+          <span
+            role="img"
+            title={email}
+            aria-label={`Signed in as ${name || email}`}
+            className="bg-secondary text-secondary-foreground flex size-8 items-center justify-center rounded-full text-xs font-semibold uppercase"
+          >
+            {(name || email).charAt(0)}
+          </span>
         </span>
       </header>
 

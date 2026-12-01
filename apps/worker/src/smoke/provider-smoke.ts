@@ -1,6 +1,6 @@
 // Second-provider smoke test (P9a.2, D13): one scripted tool-call round trip on OpenAI.
 // Run: node --env-file=.env.example apps/worker/dist/smoke/provider-smoke.js
-// (.env.example only fills the worker env the model module parses at import; real env vars win.)
+// (build-model.ts reads no env; the script passes OPENAI_API_KEY itself. Real env vars win over .env.example.)
 import { pathToFileURL } from 'node:url';
 import { generateText, isStepCount, tool, type LanguageModel } from 'ai';
 import { z } from 'zod';
@@ -36,13 +36,12 @@ export async function main(e: NodeJS.ProcessEnv = process.env): Promise<number> 
     return 0;
   }
   try {
-    // Imported late: models.ts parses the worker env at import, which a skipped run never needs.
-    const { buildModel } = await import('../agent/models.js');
-    await smoke(buildModel({ provider: 'openai', modelId }, 'coder'));
+    const { buildModel } = await import('../agent/build-model.js');
+    await smoke(buildModel({ provider: 'openai', modelId }, 'coder', e.OPENAI_API_KEY));
     console.log(`provider smoke passed: openai/${modelId} called the tool and answered`);
     return 0;
   } catch (err) {
-    // The SDK's error messages do not include the API key.
+    // The SDK's error messages do not include the API key, and buildModel redacts a key a provider echoes.
     console.error(`provider smoke failed: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }

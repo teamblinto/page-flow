@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { main, smoke } from './provider-smoke.js';
 
 const mocked = vi.hoisted(() => ({ buildModel: vi.fn() }));
-vi.mock('../agent/models.js', () => ({ buildModel: mocked.buildModel }));
+vi.mock('../agent/build-model.js', () => ({ buildModel: mocked.buildModel }));
 
 const usage = {
   inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
@@ -48,7 +48,11 @@ describe('provider smoke', () => {
     );
     vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await main({ OPENAI_API_KEY: 'sk-test', OPENAI_SMOKE_MODEL: 'm' })).toBe(0);
-    expect(mocked.buildModel).toHaveBeenCalledWith({ provider: 'openai', modelId: 'm' }, 'coder');
+    expect(mocked.buildModel).toHaveBeenCalledWith(
+      { provider: 'openai', modelId: 'm' },
+      'coder',
+      'sk-test',
+    );
   });
 
   it('fails with exit 1 when the model answers without calling the tool', async () => {

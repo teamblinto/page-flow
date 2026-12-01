@@ -13,6 +13,7 @@ const required = {
   ASSETS_HOST_DIR: '/a',
   LP_RUNTIME_IMAGE: 'lp-runtime',
   INTAKE_IMAGE: 'page-flow-intake:latest',
+  PROVIDER_KEY_SECRET: Buffer.alloc(32, 1).toString('base64'),
 };
 for (const [k, v] of Object.entries(required)) vi.stubEnv(k, v);
 vi.stubEnv('KITS_DIR', '');
@@ -22,6 +23,10 @@ const { env, imageRepositorySchema } = await import('./env.js');
 describe('worker env', () => {
   it('defaults KITS_DIR', () => {
     expect(env.KITS_DIR).toBe('/opt/page-flow/kits');
+  });
+
+  it('parses PROVIDER_KEY_SECRET into the 32-byte key', () => {
+    expect(env.PROVIDER_KEY_SECRET).toEqual(Buffer.alloc(32, 1));
   });
 
   it('defaults PROJECT_TEMPLATE_DIR to the worker image path', () => {

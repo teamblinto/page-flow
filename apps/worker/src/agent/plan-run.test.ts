@@ -135,7 +135,10 @@ describe.skipIf(!url)('plan run', () => {
 
     const [r] = await db.select().from(runs).where(eq(runs.id, runId));
     expect(r).toMatchObject({ status: 'succeeded', steps: 2, model: 'anthropic/mock' });
-    expect(fake.resolveModel).toHaveBeenCalledWith(db, 'planner');
+    expect(fake.resolveModel).toHaveBeenCalledWith(db, 'planner', {
+      userId,
+      emit: expect.any(Function),
+    });
     const specs = await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId));
     expect(specs).toHaveLength(1);
     expect(specs[0]!.status).toBe('proposed');

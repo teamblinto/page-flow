@@ -315,7 +315,10 @@ export async function runPlan(opts: {
 
   const catalog = await loadCatalog(project.kitVersion);
   const kit = await loadTokens(project.kitVersion);
-  const { record, model } = await resolveModel(db, 'planner');
+  const { record, model } = await resolveModel(db, 'planner', {
+    userId: run.createdBy,
+    emit,
+  });
   await db
     .update(runs)
     .set({ model: `${record.provider}/${record.modelId}` })

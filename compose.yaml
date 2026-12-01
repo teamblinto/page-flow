@@ -59,6 +59,8 @@ services:
       GOOGLE_WORKSPACE_DOMAIN: ${GOOGLE_WORKSPACE_DOMAIN}
       PREVIEW_TOKEN_SECRET: ${PREVIEW_TOKEN_SECRET}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET}
+      # BYOK: encrypts users' saved provider keys; the worker decrypts with the same value.
+      PROVIDER_KEY_SECRET: ${PROVIDER_KEY_SECRET}
       LP_KIT_VERSION: ${LP_KIT_VERSION:?set LP_KIT_VERSION in .env to current in infra/kits.json}
       WORKSPACES_DIR: /srv/workspaces
       ASSETS_DIR: /srv/assets
@@ -96,6 +98,7 @@ services:
       <<: *env
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      PROVIDER_KEY_SECRET: ${PROVIDER_KEY_SECRET}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
       GITHUB_ORG: ${GITHUB_ORG:-}

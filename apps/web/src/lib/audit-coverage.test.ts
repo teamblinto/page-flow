@@ -1,5 +1,5 @@
 // P10.6: sign-ins, refused sign-ins, share links, publishes (D12), preview visibility, model and
-// member changes all write audit_log.
+// member changes, and saved provider keys (BYOK) all write audit_log.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -94,6 +94,9 @@ const REQUIRED: Record<string, string[]> = {
   'preview.visibility': ['apps/web/src/app/api/projects/[id]/preview/route.ts'],
   'model.change': ['packages/db/src/admin.ts'],
   'member.change': ['packages/db/src/admin.ts'],
+  'provider_key.set': ['packages/db/src/provider-keys.ts'],
+  'provider_key.deleted': ['packages/db/src/provider-keys.ts'],
+  'provider_key.validation_failed': ['apps/web/src/app/api/me/provider-keys/[provider]/route.ts'],
 };
 
 describe('audit action coverage (P10.6)', () => {

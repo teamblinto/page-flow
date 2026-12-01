@@ -267,8 +267,9 @@ describe.skipIf(!url)('edit run', () => {
       return model;
     };
     beforeEach(() => {
-      fake.resolveModel.mockImplementation(async (_db: unknown, _role: string, id?: string) =>
-        byId.get(id ?? coderPrimary)!,
+      fake.resolveModel.mockImplementation(
+        async (_db: unknown, _role: string, opts: { aiModelId?: string }) =>
+          byId.get(opts.aiModelId ?? coderPrimary)!,
       );
     });
 
@@ -290,7 +291,11 @@ describe.skipIf(!url)('edit run', () => {
       expect(primary.doStreamCalls).toHaveLength(2);
       expect(other.doStreamCalls).toHaveLength(0);
       expect(fake.resolveModel).toHaveBeenCalledTimes(1);
-      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'coder', undefined);
+      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'coder', {
+        aiModelId: undefined,
+        userId,
+        emit: expect.any(Function),
+      });
     });
 
     it('runs a retry on the requested model only and sends the request once', async () => {
@@ -336,7 +341,11 @@ describe.skipIf(!url)('edit run', () => {
       expect(chosen.doStreamCalls).toHaveLength(2);
       expect(primary.doStreamCalls).toHaveLength(0);
       expect(fake.resolveModel).toHaveBeenCalledTimes(1);
-      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'coder', otherRecord.id);
+      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'coder', {
+        aiModelId: otherRecord.id,
+        userId,
+        emit: expect.any(Function),
+      });
       expect(promptTexts(chosen).filter((t) => t === 'Make it blue')).toHaveLength(1);
     });
   });
@@ -942,7 +951,7 @@ describe.skipIf(!url)('edit run', () => {
         status: 'succeeded',
         error: null,
       });
-      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'fast');
+      expect(fake.resolveModel).toHaveBeenCalledWith(db, 'fast', { userId });
       expect(JSON.stringify(fast.doGenerateCalls[0]!.prompt)).toContain('Turn 0');
       const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
       expect(p!.chatSummary).toBe('Earlier: turn 0.');

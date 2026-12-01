@@ -22,3 +22,9 @@ export {
   removeMember,
   type ModelRef,
 } from './admin.js';
+export {
+  deleteProviderKey,
+  getProviderKeyInfo,
+  readEncryptedProviderKey,
+  setProviderKey,
+} from './provider-keys.js';

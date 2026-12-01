@@ -25,4 +25,13 @@ describe('describe', () => {
       }),
     ).toBe('Contrast: color.primary #4da6ff → #1a4d80 (2.50:1 → 4.60:1)');
   });
+
+  it('says whose key a run used, without any key', () => {
+    expect(describeEvent({ type: 'key_source', provider: 'anthropic', source: 'user' })).toBe(
+      'Using your anthropic key',
+    );
+    expect(describeEvent({ type: 'key_source', provider: 'openai', source: 'server' })).toBe(
+      'Using the server openai key',
+    );
+  });
 });

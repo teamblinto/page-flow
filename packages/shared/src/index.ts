@@ -54,6 +54,12 @@ export const runEventSchema = z.discriminatedUnion('type', [
     original: z.string().regex(HEX_COLOR_RE),
     fallback: z.string().regex(HEX_COLOR_RE),
   }),
+  // Whose API key a model call uses: the run creator's own (`user`) or the worker env's (`server`). Never the key.
+  z.object({
+    type: z.literal('key_source'),
+    provider: z.string().max(64),
+    source: z.enum(['user', 'server']),
+  }),
   z.object({ type: z.literal('error'), message: z.string() }),
   z.object({ type: z.literal('done') }),
 ]);
@@ -332,3 +338,5 @@ export function hashToken(token: string): string {
 export function newOpaqueToken(): string {
   return randomBytes(32).toString('base64url');
 }
+
+export * from './provider-keys.js';

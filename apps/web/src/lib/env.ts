@@ -1,4 +1,4 @@
-import { kitVersionSchema } from '@page-flow/shared';
+import { kitVersionSchema, providerKeySecretSchema } from '@page-flow/shared';
 import { z } from 'zod';
 
 export const envSchema = z.object({
@@ -10,6 +10,8 @@ export const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().min(1),
   GOOGLE_WORKSPACE_DOMAIN: z.string().min(1),
   PREVIEW_TOKEN_SECRET: z.string().min(32),
+  /** 32 bytes, base64: encrypts users' saved provider keys (BYOK); the worker decrypts with the same secret. */
+  PROVIDER_KEY_SECRET: providerKeySecretSchema,
   GITHUB_WEBHOOK_SECRET: z.string().min(1),
   WORKSPACES_DIR: z.string().min(1),
   ASSETS_DIR: z.string().min(1),
