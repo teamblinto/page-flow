@@ -131,6 +131,8 @@ export type ProcessImageResult =
 export async function processImage(
   projectId: string,
   hostSource: string,
+  /** A Figma import passes the time left before its deadline; never more than the container's own cap. */
+  timeoutMs: number = PROCESS_TIMEOUT_MS,
 ): Promise<ProcessImageResult> {
   const fail = (reason: string): ProcessImageResult => ({ ok: false, reason });
   const outDir = path.posix.join('processed', projectId);
@@ -144,7 +146,7 @@ export async function processImage(
     readOnlyBinds: [[hostSource, '/in/source']],
     writableBind: [path.posix.join(env.ASSETS_HOST_DIR, outDir), '/out'],
     memoryBytes: PROCESS_MEMORY,
-    timeoutMs: PROCESS_TIMEOUT_MS,
+    timeoutMs: Math.min(timeoutMs, PROCESS_TIMEOUT_MS),
     maxStdoutBytes: MAX_STDOUT,
   });
   if (exitCode !== 0 || stdout === null) return fail(`container exit ${exitCode}`);

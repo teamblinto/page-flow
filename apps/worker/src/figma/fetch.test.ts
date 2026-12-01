@@ -13,7 +13,7 @@ import {
 import type { FigmaCacheKey } from '@page-flow/db';
 import { processImage } from '../jobs/asset-process.js';
 import { FigmaFetchError, type FigmaFetchErrorCode } from './errors.js';
-import { fetchFigmaDesignWith, type FigmaDeps } from './fetch.js';
+import { fetchFigmaDesignWith, MIN_PROCESS_MS, type FigmaDeps } from './fetch.js';
 import { FIGMA_PROCESS_TIMEOUT_MS } from './index.js';
 import {
   FIGMA_FIXTURE_NAMES,
@@ -241,7 +241,7 @@ describe('fetchFigmaDesign', () => {
         image: 'page-flow-intake:test',
         cmd: ['process'],
         writableBind: [`/host/assets/processed/${h.opts.projectId}`, '/out'],
-        // The deadline check before each image assumes this is the container's timeout.
+        // A fresh import has more than the cap left, so each container gets its full own timeout.
         timeoutMs: FIGMA_PROCESS_TIMEOUT_MS,
       });
       expect((o.readOnlyBinds as string[][])[0]![0]).toMatch(
@@ -476,13 +476,13 @@ describe('fetchFigmaDesign', () => {
     expect(await failure(run(h))).toBe('timeout');
   });
 
-  it('fails timeout without starting a container when less than its timeout is left', async () => {
+  it('fails timeout without starting a container when less than MIN_PROCESS_MS is left', async () => {
     const fx = loadFigmaFixture('event');
     // The clock is read once for the deadline, then before each image's processing.
     let t = 0;
     const h = await harness(fx, { now: () => t });
     h.deps.fetch = ((orig) => async (input, init) => {
-      t = FIGMA_LIMITS.importTimeoutMs - PROCESS_TIMEOUT_MS + 1;
+      t = FIGMA_LIMITS.importTimeoutMs - MIN_PROCESS_MS + 1;
       return orig(input, init);
     })(h.deps.fetch);
     expect(await failure(run(h))).toBe('timeout');
@@ -490,29 +490,17 @@ describe('fetchFigmaDesign', () => {
     await jobDirGone(h);
   });
 
-  it('processes an image when exactly its timeout is left, and fails at the next one past it', async () => {
+  it('cuts each container timeout to the time left, so an import late in its window still succeeds', async () => {
     const fx = loadFigmaFixture('event');
-    let t = 0;
-    const h = await harness(fx, { now: () => t });
-    expect(fx.expected.images.filter((i) => i.role === 'fill').length).toBeGreaterThan(0);
-    const container = fake.runOneShot.getMockImplementation()!;
-    fake.runOneShot.mockImplementation(async (o: unknown) => {
-      // The render starts with its full timeout left; the container uses one more ms of it.
-      t = FIGMA_LIMITS.importTimeoutMs - PROCESS_TIMEOUT_MS + 1;
-      return container(o);
-    });
-    expect(await failure(run(h))).toBe('timeout');
-    expect(fake.runOneShot).toHaveBeenCalledTimes(1);
-    await jobDirGone(h);
-
-    fake.runOneShot.mockImplementation(container);
-    // Deadline read at 0; every later reading leaves exactly the container's timeout.
+    const left = 60_000; // less than the container's own 120 s cap
     let reads = 0;
-    const ok = await harness(fx, {
-      now: () => (reads++ === 0 ? 0 : FIGMA_LIMITS.importTimeoutMs - PROCESS_TIMEOUT_MS),
+    const h = await harness(fx, {
+      now: () => (reads++ === 0 ? 0 : FIGMA_LIMITS.importTimeoutMs - left),
     });
-    await expect(run(ok)).resolves.toBeTruthy();
-    expect(fake.runOneShot.mock.calls.length).toBeGreaterThan(2);
+    await expect(run(h)).resolves.toBeTruthy();
+    const calls = fake.runOneShot.mock.calls as [{ timeoutMs: number }][];
+    expect(calls.length).toBeGreaterThan(1);
+    for (const [o] of calls) expect(o.timeoutMs).toBe(left);
   });
 
   it('fails no_token without calling Figma', async () => {

@@ -75,8 +75,8 @@ export function figmaDeps(ctx: Pick<Ctx, 'db'>): FigmaDeps {
     insertAsset: (input) => insertFigmaAsset(ctx.db, input),
     // Loaded on use: asset-process pulls in the Docker client, which is built from env on load, and every module
     // that imports jobs/run.ts (tests included) would otherwise load it through this one.
-    processImage: async (projectId, hostSource) =>
-      (await import('../jobs/asset-process.js')).processImage(projectId, hostSource),
+    processImage: async (projectId, hostSource, timeoutMs) =>
+      (await import('../jobs/asset-process.js')).processImage(projectId, hostSource, timeoutMs),
     processTimeoutMs: FIGMA_PROCESS_TIMEOUT_MS,
     now: Date.now,
     workspacesDir: env.WORKSPACES_DIR,
