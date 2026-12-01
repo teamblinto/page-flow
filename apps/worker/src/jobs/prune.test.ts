@@ -9,6 +9,7 @@ import {
   createDb,
   createVersion,
   deployments,
+  figmaCache,
   projects,
   runEvents,
   runs,
@@ -180,5 +181,28 @@ describe.skipIf(!url)('prune job', () => {
       .from(runEvents)
       .where(eq(runEvents.runId, run!.id));
     expect(left.map((r) => r.seq).sort()).toEqual([2, 3]);
+  });
+
+  it('deletes Figma cache rows older than 30 days and keeps recent ones', async () => {
+    const [p] = await db
+      .insert(projects)
+      .values({
+        slug: `f-${randomUUID().slice(0, 8)}`,
+        name: 'F',
+        ownerId: userId,
+        kitVersion: '0.0.0',
+      })
+      .returning();
+    const row = { projectId: p!.id, fileKey: 'AbCdEf012345', nodeId: '', body: {} };
+    await db.insert(figmaCache).values([
+      { ...row, version: 'old', kind: 'styles', createdAt: new Date(Date.now() - 31 * DAY) },
+      { ...row, version: 'new', kind: 'styles', createdAt: new Date(Date.now() - 29 * DAY) },
+    ]);
+    await handlePrune(ctx);
+    const left = await db
+      .select({ version: figmaCache.version })
+      .from(figmaCache)
+      .where(eq(figmaCache.projectId, p!.id));
+    expect(left.map((r) => r.version)).toEqual(['new']);
   });
 });

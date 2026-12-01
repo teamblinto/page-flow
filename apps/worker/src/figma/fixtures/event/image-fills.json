@@ -1,0 +1,11 @@
+{
+  "error": false,
+  "status": 200,
+  "meta": {
+    "images": {
+      "d000000000000000000000000000000000000001": "https://s3-alpha-sig.figma.com/img/d000/0000/d000000000000000000000000000000000000001?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC",
+      "d000000000000000000000000000000000000002": "https://s3-alpha-sig.figma.com/img/d000/0000/d000000000000000000000000000000000000002?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC",
+      "d000000000000000000000000000000000000003": "https://s3-alpha-sig.figma.com/img/d000/0000/d000000000000000000000000000000000000003?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC"
+    }
+  }
+}

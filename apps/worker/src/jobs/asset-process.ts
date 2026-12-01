@@ -61,7 +61,13 @@ export async function handleAssetProcess(
   const { projectId, assetId } = assetProcessPayloadSchema.parse(data);
   if (!(await loadProject(ctx, 'asset-process', projectId))) return;
   const [a] = await ctx.db
-    .select({ id: assets.id, mime: assets.mime, path: assets.path, status: assets.status })
+    .select({
+      id: assets.id,
+      mime: assets.mime,
+      path: assets.path,
+      status: assets.status,
+      source: assets.source,
+    })
     .from(assets)
     .where(and(eq(assets.id, assetId), eq(assets.projectId, projectId)));
   if (!a) {
@@ -107,37 +113,55 @@ export async function handleAssetProcess(
 
   if (!IMAGE_EXT[a.mime] && a.mime !== 'image/svg+xml') return settle('failed', 'unsupported type');
 
+  // shortcut: a Docker API error throws for a pg-boss retry and leaves the asset `pending` once retries run out; add a sweep if that shows up.
+  const out = await processImage(projectId, hostRaw);
+  if (!out.ok) return settle('failed', out.reason);
+  return settle('ready', 'image', out);
+}
+
+export type ProcessImageResult =
+  { ok: true; processedHash: string; processedMime: string } | { ok: false; reason: string };
+
+/**
+ * Re-encodes one image in the intake `process` container and checks what it wrote (D20): the source is bound
+ * read-only, the only writable mount is `${ASSETS_HOST_DIR}/processed/<projectId>/`, and the output is re-read
+ * through the worker's read-only ASSETS_DIR, re-hashed and sniffed. Used for uploads and Figma images (D29e).
+ * `reason` is fixed text, never file content.
+ */
+export async function processImage(
+  projectId: string,
+  hostSource: string,
+): Promise<ProcessImageResult> {
+  const fail = (reason: string): ProcessImageResult => ({ ok: false, reason });
   const outDir = path.posix.join('processed', projectId);
   const outStat = await lstat(path.join(env.ASSETS_DIR, outDir)).catch(() => null);
-  if (!outStat?.isDirectory()) return settle('failed', 'processed folder missing');
+  if (!outStat?.isDirectory()) return fail('processed folder missing');
 
-  // shortcut: a Docker API error throws for a pg-boss retry and leaves the asset `pending` once retries run out; add a sweep if that shows up.
   const { exitCode, stdout } = await runOneShot({
     projectId,
     image: env.INTAKE_IMAGE,
     cmd: ['process'],
-    readOnlyBinds: [[hostRaw, '/in/source']],
+    readOnlyBinds: [[hostSource, '/in/source']],
     writableBind: [path.posix.join(env.ASSETS_HOST_DIR, outDir), '/out'],
     memoryBytes: PROCESS_MEMORY,
     timeoutMs: PROCESS_TIMEOUT_MS,
     maxStdoutBytes: MAX_STDOUT,
   });
-  if (exitCode !== 0 || stdout === null) return settle('failed', `container exit ${exitCode}`);
+  if (exitCode !== 0 || stdout === null) return fail(`container exit ${exitCode}`);
 
   let out: z.infer<typeof outputSchema>;
   try {
     out = outputSchema.parse(JSON.parse(stdout));
   } catch {
-    return settle('failed', 'invalid process output');
+    return fail('invalid process output');
   }
 
   // The container is untrusted: re-read what it wrote and check it is what it claims.
   const file = path.join(env.ASSETS_DIR, outDir, `${out.hash}.${IMAGE_EXT[out.mime]}`);
   const stat = await lstat(file).catch(() => null);
-  if (!stat?.isFile()) return settle('failed', 'output file missing');
+  if (!stat?.isFile()) return fail('output file missing');
   const bytes = await readFile(file);
-  if (createHash('sha256').update(bytes).digest('hex') !== out.hash)
-    return settle('failed', 'hash mismatch');
-  if (sniffMime(bytes) !== out.mime) return settle('failed', 'type mismatch');
-  return settle('ready', 'image', { processedHash: out.hash, processedMime: out.mime });
+  if (createHash('sha256').update(bytes).digest('hex') !== out.hash) return fail('hash mismatch');
+  if (sniffMime(bytes) !== out.mime) return fail('type mismatch');
+  return { ok: true, processedHash: out.hash, processedMime: out.mime };
 }

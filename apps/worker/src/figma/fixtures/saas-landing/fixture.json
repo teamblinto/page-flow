@@ -1,0 +1,10 @@
+{
+  "url": "https://www.figma.com/design/SynthSaasLanding01/Synthetic-SaaS-Landing?node-id=1-2",
+  "statuses": {
+    "variables": 403
+  },
+  "downloads": {
+    "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/render-saas-landing": "render",
+    "https://s3-alpha-sig.figma.com/img/a1b2/c3d4/a1b2c3d4e5f60718293a4b5c6d7e8f9012345601?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "hero"
+  }
+}

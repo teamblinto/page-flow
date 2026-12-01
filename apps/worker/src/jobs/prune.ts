@@ -2,19 +2,30 @@ import { readlink, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq, gt, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { deployments, projects, runEvents, shareLinks, versions } from '@page-flow/db';
+import {
+  deployments,
+  projects,
+  pruneFigmaCache,
+  runEvents,
+  shareLinks,
+  versions,
+} from '@page-flow/db';
 import { SLUG_REGEX } from '@page-flow/shared';
 import { env } from '../env.js';
 import type { Ctx } from './run.js';
 
 export const PRUNE_AGE_MS = 30 * 86_400_000;
 
-/** D17: delete run_events and preview builds older than 30 days (D12 keeps builds a live share link points at). */
+/**
+ * D17: delete run_events and preview builds older than 30 days (D12 keeps builds a live share link points at), and
+ * Figma cache rows of the same age (D29d).
+ */
 export async function handlePrune(ctx: Ctx, now = new Date()): Promise<void> {
   const cutoff = new Date(now.getTime() - PRUNE_AGE_MS);
   const events = await ctx.db.delete(runEvents).where(lt(runEvents.createdAt, cutoff));
+  const figmaCache = await pruneFigmaCache(ctx.db, cutoff);
   const builds = await prunePreviews(ctx, cutoff, now);
-  ctx.log.info({ runEvents: events.rowCount ?? 0, builds }, 'prune finished');
+  ctx.log.info({ runEvents: events.rowCount ?? 0, figmaCache, builds }, 'prune finished');
 }
 
 async function prunePreviews(ctx: Ctx, cutoff: Date, now: Date): Promise<number> {
