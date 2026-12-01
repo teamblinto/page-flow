@@ -89,6 +89,7 @@ describe('checkCompose', () => {
       'GOOGLE_CHAT_WEBHOOK_URL',
       'NPM_TOKEN',
       'PROVIDER_KEY_SECRET',
+      'FIGMA_SMOKE_TOKEN',
     ]) {
       expect(SECRETS).toHaveProperty(k);
     }
@@ -112,6 +113,8 @@ describe('checkCompose', () => {
     ['preview-gateway', 'PROVIDER_KEY_SECRET'],
     ['migrate', 'PROVIDER_KEY_SECRET'],
     ['postgres', 'PROVIDER_KEY_SECRET'],
+    ['worker', 'FIGMA_SMOKE_TOKEN'],
+    ['web', 'FIGMA_SMOKE_TOKEN'],
   ];
   it.each(leaks)('fails when %s receives %s', (service, key) => {
     const c = config();

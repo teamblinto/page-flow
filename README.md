@@ -100,6 +100,10 @@ DOCKER_HOST=unix:///var/run/docker.sock node --env-file=.env.example apps/worker
 
 It ends with `container inspect: all checks passed` (exit 0) or lists each `FAIL` (exit 1). Without Docker access it prints `container inspect skipped` and exits 0. It removes everything it created. Paste its output into the PR.
 
+## Figma smoke and mapping eval
+
+`node apps/worker/dist/smoke/figma-smoke.js` makes one real Figma import fetch (no model, database or Docker) with `FIGMA_SMOKE_TOKEN` and `FIGMA_SMOKE_URL` and prints counts only; CI runs it as the `figma-smoke` job from the `FIGMA_SMOKE_TOKEN` secret and the `FIGMA_SMOKE_URL` variable. `EVAL_PROVIDER=anthropic EVAL_MODEL=<id> ANTHROPIC_API_KEY=… node apps/worker/dist/figma/eval/mapping-eval.js` maps the synthetic fixtures with a real model and reports per-section matches (report only). Each prints `figma smoke skipped` / `mapping eval skipped` without its inputs. The local Anthropic key on the development box is known to be invalid, so the real eval is for the owner to run. See `docs/contracts.md`, "Figma smoke and eval (P14.5)".
+
 ## Running the MVP gate
 
 The gate (IMPLEMENTATION_PLAN P12) is two Node scripts in `infra/e2e/`. They use only Node built-ins, run on the host next to the compose stack, and make real model calls. `golden-path.mjs` covers this flow:
