@@ -60,7 +60,7 @@ TypeScript end to end, every part open source and self-hosted. The only bills ar
 
 **Decisions**
 
-- **Kit first.** Each Figma section is coded once into `lp-kit`, and the kit ships its own catalogue per version. The AI composes and writes copy; it does not translate Figma.
+- **Kit first.** Each Figma section is coded once into `lp-kit`, and the kit ships its own catalogue per version. The AI composes and writes copy. A Figma import (D29) maps a client frame onto the catalogue first; only sections that match no kit component become custom code, under the same guard as any other custom section.
 - **One output stack.** React, TypeScript, Vite and Tailwind, prerendered to static HTML.
 - **Postgres owns versions; GitHub is an outbound mirror.** One sync job per project pushes pending versions in order. Developers work on branches.
 - **Previews are folders on disk** behind wildcard certificates. Private by default; clients get revocable share links.
@@ -92,6 +92,12 @@ The catalogue is the hand-off: the top lane fills it slowly and carefully, and t
 - The planner reads the catalogue of the project's pinned kit version. It picks the sections first, then fills each section's props in a separate small call.
 - Zod validates every section. Brand colours map onto tokens only, and contrast is checked in code.
 - After generation the TSX files are the source of truth. Chat edits, click edits and developers all work on the same files.
+
+**Figma import (per project, D29)**
+
+- Instead of a brief, a member can paste a Figma frame URL. The fetch runs in the worker only, with the member's own Figma token (Settings, encrypted like a BYOK key). It reads the node tree, a rendered screenshot, image fills and styles; the Variables REST API is tried and, on Enterprise-only refusal, styles and an optional token-plugin export are used instead.
+- An AI step matches each top-level section of the frame to a catalogue component and fills its props. The result is an ordinary `proposed` page spec that goes through review, approve and `generate`. Sections that match nothing become custom sections in `src/sections/custom/`, written and checked by the existing edit agent.
+- Brand colours from the design map onto tokens with the D19 contrast checks. Images become processed assets on the D20 path. Every Figma response is validated with Zod; Figma text and names reach prompts only as JSON-encoded data.
 
 ## AI agent
 
@@ -260,7 +266,7 @@ Week numbers are my estimates for 2–3 engineers plus a part-time designer on t
 
 ## Not in the MVP, and first checks
 
-Left out of the MVP: click-to-edit (Phase 2); free-form Figma-to-code sections; inbound GitHub sync; more than one AI provider in the UI; a headless browser on the VPS; a template admin UI; deploys to client domains.
+Left out of the MVP: click-to-edit (Phase 2); inbound GitHub sync; more than one AI provider in the UI; a headless browser on the VPS; a template admin UI; deploys to client domains.
 
 Check these three before building:
 
@@ -308,6 +314,7 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 | D26 | No free dev slot: evict or fall back, and how web learns it (P8.4)                        | Project owner (BinaryBeast007) | Before P12                    | decided (2026-11-27, delegated)                                                  |
 | D27 | Share link scope: one version or every version of the project (P10.7 F2)                  | Project owner (BinaryBeast007) | Before the first client share | deferred (2026-11-28): interim scope in contracts; before the first client share |
 | D28 | Kit the production MVP gate runs on: `0.0.0-fixture` or a published `lp-kit`              | Project owner (BinaryBeast007) | Before P12 on the VPS         | open (2026-11-29)                                                                |
+| D29 | Figma import: scope lifted; token storage, fetch, mapping, custom sections, images, cache | Project owner (BinaryBeast007) | Before P14                    | decided (2026-12-01)                                                             |
 
 **D5 decided:** mount the assets volume read-only into the worker; the worker gets `ASSETS_DIR` too.
 
@@ -356,5 +363,18 @@ Each decision is due before the earliest phase it blocks. No answer is recorded 
 **D26 decided (2026-11-27, delegated by the owner):** at `MAX_DEV_CONTAINERS` a new dev session falls back to the last built preview; the worker never stops a running dev container to make room (the 10-minute idle reaper frees slots). `sandbox-start` writes the outcome to `project_state.dev_slot` (`pending` | `dev` | `built`, migration `0004`). `POST /api/projects/:id/sandbox/session` marks the slot `pending`, enqueues `sandbox-start`, waits up to 10 seconds for the worker's answer and returns `{ mode: 'dev' | 'built', iframeUrl, authUrl }`; `built` points at `<slug>.preview.<root>`, and a timeout also answers `built`. The builder shows the built preview with a "live preview busy" notice; chat edits do not depend on a dev container and still queue.
 
 **D1 deferred (2026-11-27, by the owner):** the roadmap diagrams are still not in the repo. Until they are, the P12 list in `IMPLEMENTATION_PLAN.md` is the MVP gate.
+
+**D29 decided (2026-12-01, the owner approved the proposal below as written):** "Free-form Figma-to-code" is no longer excluded. A member imports a Figma frame and gets a normal page spec, built as Phase 14 in `IMPLEMENTATION_PLAN.md`. Proposed:
+
+- (a) **Token.** Each user saves one Figma personal access token. It reuses the BYOK path: the `user_provider_keys` table with `provider = 'figma'` (no migration for it), the same AES-256-GCM encryption under `PROVIDER_KEY_SECRET` with the AAD binding, the same masked `{ provider, last4, updatedAt }` view, rate limit and audit actions. `figma` is not in `AI_PROVIDERS`, so no model can resolve it. Routes `GET`/`PUT`/`DELETE /api/me/figma-token`; settings show connected or not.
+- (b) **Run.** New run kind `figma_import` (enum value in a migration) with input `{ url, tokens? }`. `parseFigmaUrl` in `@page-flow/shared` accepts only `https://www.figma.com/design|file/<fileKey>[/branch/<branchKey>]/<name>?node-id=<a-b>` (a branch URL reads the branch key) and refuses anything else, so no user-supplied host is ever fetched. The run creator's token is decrypted in the worker at the moment of use; a run without one fails with a message pointing at Settings.
+- (c) **Fetch, worker only.** `https://api.figma.com` only, token in `X-Figma-Token`, never in a URL, log or event. Calls: the node tree (`GET /v1/files/:key/nodes?ids=`), a PNG render of the frame (`GET /v1/images/:key`), image fills (`GET /v1/files/:key/images`), styles (`GET /v1/files/:key/styles`) and local variables (`GET /v1/files/:key/variables/local`, where a 403 means "not Enterprise" and falls back to styles plus the token export). Render and fill URLs are downloaded only when `https`, on a host allow-list pinned in `docs/contracts.md` from the recorded fixtures, without following redirects and without the token. Every JSON answer is parsed with Zod. Caps: 30 s per request, 3 minutes per import, a 20 MB JSON body, 30 images of at most 20 MB each, 8 top-level sections (`MAX_SECTIONS`). A 429 waits `Retry-After` (at most 60 s, 3 times), then the run fails with fixed text.
+- (d) **Cache.** A `figma_cache` table keyed by `(project_id, file_key, version, node_id, kind)` holds the validated JSON answers. Every import first makes one cheap call with the creator's own token to read the file's current `version`, so access is re-checked and a stale version is never used; the cache is scoped to the project and pruned by `prune` after 30 days.
+- (e) **Images.** The worker's `ASSETS_DIR` stays read-only (D5). Downloaded bytes go to a per-job folder `${WORKSPACES_DIR}/.figma/<jobId>/` (never mounted into a project container) and are processed by the intake image's `process` command exactly as an upload (D20), then become `ready` assets with `source = 'figma'` and no raw file kept. The frame render is one of them and is the thumbnail. A new authenticated route serves a `ready` image's processed bytes so the UI can show it.
+- (f) **Map.** Role `vision`: one outline call with the render and a compact outline of the frame's top-level children (names, sizes, text) as JSON data, answering each section with a catalogue component or `custom`. Then, as in the plan run, one `planner` call per kit section with that section's text and the component's `propsSchema`, `validateProps`, one repair each and `MAX_REPAIRS = 3`. Design colours (styles, variables or the token export) go through `brandTheme` (D19). The run inserts a `proposed` page spec (v1 unchanged, `brief_id` set to the latest brief if there is one) and a `figma_imports` row with the per-section mapping for review.
+- (g) **Custom sections.** Page spec v1 holds kit components only, and `generate` stays model-free (D7). So after `generate` writes v1 from the kit sections, the worker starts one `edit` run, created by the importing user, that builds the unmatched sections: a fixed instruction plus each section's outline and render as data, `create_file` under `src/sections/custom/`, insertion at the recorded position, `run_checks` and the usual repairs, budgets and ESLint guard. That gives v2; a failure leaves v1 and says which sections are missing.
+- (h) **Tests.** Figma is mocked with recorded fixtures; three or more sample frames get scripted-model mapping tests in CI and a real-model mapping eval that reports only (no threshold until D14). One live smoke test runs with `FIGMA_SMOKE_TOKEN` and `FIGMA_SMOKE_URL` and skips when either is unset.
+
+Owner answers recorded with D29 (2026-12-01): (g) custom sections are built by the follow-up `edit` run, not by a spec v2; (e) images use the per-job folder under `${WORKSPACES_DIR}/.figma/` and the `process` container, and the worker's `ASSETS_DIR` stays read-only (D5 unchanged); the token-plugin export is taken to be `themeTokensSchema` JSON (the shape of the kit's `tokens.json`), pasted in the import form; Figma fixtures start as hand-written answers in the documented API shape, marked synthetic, and are re-recorded from real frames once the owner supplies a token and sample frames; web checks a saved token with one `GET /v1/me`, like a BYOK key, while every design fetch stays in the worker; the mapping eval reports only until D14 sets thresholds.
 
 The three diagrams in D1 (chat edit flow, Figma-to-code pipeline, roadmap) appear above only as placeholders; their source images are not in the repo, so they cannot be exported as text until the owner supplies them.
