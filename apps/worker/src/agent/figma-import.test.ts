@@ -1,7 +1,8 @@
 // The handleRun suite runs only with TEST_DATABASE_URL pointing at a migrated, disposable database. The model and
 // fetchFigmaDesign are mocked.
+import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -20,6 +21,7 @@ import {
   user,
 } from '@page-flow/db';
 import {
+  FIGMA_LIMITS,
   figmaAssetPath,
   figmaMappingSchema,
   pageSpecSchema,
@@ -38,7 +40,12 @@ import {
 import { handleRun, type Ctx } from '../jobs/run.js';
 import { validateProps } from '../kit/catalog.js';
 import { contrastRatio } from './contrast.js';
-import { FIGMA_IMPORT_MESSAGES, figmaCustomSections, mapFigmaDesign } from './figma-import.js';
+import {
+  FIGMA_IMPORT_MESSAGES,
+  figmaCustomSections,
+  mapFigmaDesign,
+  readFigmaRender,
+} from './figma-import.js';
 
 const fake = vi.hoisted(() => ({ resolveModel: vi.fn(), fetchFigmaDesign: vi.fn() }));
 vi.mock('../env.js', () => ({ env: {} }));
@@ -100,6 +107,7 @@ const catalog: Catalog = {
 const kit = { color: { primary: '#0a84ff', text: '#111111', background: '#ffffff' } };
 
 const HASH = (s: string) => createHash('sha256').update(s).digest('hex');
+const HASH_BYTES = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 const IMG = { assetId: randomUUID(), processedHash: HASH('hero-image'), ext: 'webp' };
 const IMG_PATH = `/assets/${IMG.processedHash}.webp`;
 
@@ -437,6 +445,71 @@ describe('mapFigmaDesign', () => {
     await expect(done).rejects.toThrow(FIGMA_IMPORT_MESSAGES.allCustom);
     expect(vision.doGenerateCalls).toHaveLength(1);
     expect(planner.doGenerateCalls).toHaveLength(0);
+  });
+});
+
+describe('readFigmaRender', () => {
+  // processed/<projectId>/ is writable by every `process` container of the project, so nothing in it is trusted.
+  let assetsDir = '';
+  const projectId = randomUUID();
+  const dir = () => path.join(assetsDir, 'processed', projectId);
+  const bytes = Buffer.from('render bytes');
+  const sha = HASH_BYTES(bytes);
+  const asset = (processedHash = sha) => ({ assetId: randomUUID(), processedHash, ext: 'png' });
+  const read = (r = asset()) => readFigmaRender(assetsDir, projectId, r);
+
+  beforeAll(async () => {
+    assetsDir = await mkdtemp(path.join(tmpdir(), 'pf-render-'));
+    await mkdir(dir(), { recursive: true });
+  });
+  beforeEach(() => rm(path.join(dir(), `${sha}.png`), { recursive: true, force: true }));
+  afterAll(() => rm(assetsDir, { recursive: true, force: true }));
+
+  it('returns the bytes and mime of a regular file that hashes to its name', async () => {
+    await writeFile(path.join(dir(), `${sha}.png`), bytes);
+    const got = await read();
+    expect(Buffer.from(got.data).equals(bytes)).toBe(true);
+    expect(got.mediaType).toBe('image/png');
+  });
+
+  it('refuses a symlink, even to a file with the right bytes', async () => {
+    const outside = path.join(assetsDir, 'outside.png');
+    await writeFile(outside, bytes);
+    await symlink(outside, path.join(dir(), `${sha}.png`));
+    await expect(read()).rejects.toThrow(FIGMA_IMPORT_MESSAGES.renderUnreadable);
+  });
+
+  it('refuses a FIFO without blocking on it', async () => {
+    execFileSync('mkfifo', [path.join(dir(), `${sha}.png`)]);
+    await expect(read()).rejects.toThrow(FIGMA_IMPORT_MESSAGES.renderUnreadable);
+  });
+
+  it('refuses a directory', async () => {
+    await mkdir(path.join(dir(), `${sha}.png`));
+    await expect(read()).rejects.toThrow(FIGMA_IMPORT_MESSAGES.renderUnreadable);
+  });
+
+  it('refuses a file over FIGMA_LIMITS.maxImageBytes before reading it', async () => {
+    const big = Buffer.alloc(FIGMA_LIMITS.maxImageBytes + 1);
+    const bigSha = HASH_BYTES(big);
+    await writeFile(path.join(dir(), `${bigSha}.png`), big);
+    await expect(read(asset(bigSha))).rejects.toThrow(FIGMA_IMPORT_MESSAGES.renderUnreadable);
+  });
+
+  it('refuses a file whose bytes do not hash to its name, and a missing file', async () => {
+    await writeFile(path.join(dir(), `${sha}.png`), Buffer.from('swapped'));
+    await expect(read()).rejects.toThrow(FIGMA_IMPORT_MESSAGES.renderUnreadable);
+    await expect(read(asset(HASH('absent')))).rejects.toThrow(
+      FIGMA_IMPORT_MESSAGES.renderUnreadable,
+    );
+  });
+
+  it('refuses a hash that is not sha256 hex or an unknown extension', async () => {
+    await writeFile(path.join(dir(), `${sha}.png`), bytes);
+    await expect(read(asset('../x'))).rejects.toThrow(FIGMA_IMPORT_MESSAGES.renderUnreadable);
+    await expect(read({ ...asset(), ext: 'svg' })).rejects.toThrow(
+      FIGMA_IMPORT_MESSAGES.renderUnreadable,
+    );
   });
 });
 
