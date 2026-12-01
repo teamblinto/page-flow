@@ -38,7 +38,7 @@ import {
 import { handleRun, type Ctx } from '../jobs/run.js';
 import { validateProps } from '../kit/catalog.js';
 import { contrastRatio } from './contrast.js';
-import { FIGMA_IMPORT_MESSAGES, mapFigmaDesign } from './figma-import.js';
+import { FIGMA_IMPORT_MESSAGES, figmaCustomSections, mapFigmaDesign } from './figma-import.js';
 
 const fake = vi.hoisted(() => ({ resolveModel: vi.fn(), fetchFigmaDesign: vi.fn() }));
 vi.mock('../env.js', () => ({ env: {} }));
@@ -440,6 +440,35 @@ describe('mapFigmaDesign', () => {
   });
 });
 
+describe('figmaCustomSections', () => {
+  it('takes size, capped texts, image paths and the preceding kit section from the design', () => {
+    const long = 'x'.repeat(400);
+    const frame = design([
+      section(0, 'Lead', [long, ...Array.from({ length: 40 }, (_, i) => `t${i}`)], ['imgHero']),
+      section(1, 'Why us', ['One']),
+      section(2, 'Map', ['Find the forge']),
+    ]);
+    const mapping = {
+      sections: frame.sections.map((s, i) => ({
+        index: s.index,
+        nodeId: s.nodeId,
+        name: s.name,
+        target:
+          i === 1 ? { kind: 'kit' as const, component: 'Features' } : { kind: 'custom' as const },
+      })),
+    };
+    const out = figmaCustomSections(frame, mapping, { imgHero: IMG });
+    expect(out.map((s) => [s.index, s.insertAfter])).toEqual([
+      [0, null],
+      [2, { position: 0, component: 'Features' }],
+    ]);
+    expect(out[0]).toMatchObject({ width: 1440, height: 600, images: [IMG_PATH] });
+    expect(out[0]!.texts).toHaveLength(30);
+    expect(out[0]!.texts[0]).toBe(`${'x'.repeat(300)}…`);
+    expect(out[1]!.texts).toEqual(['Find the forge']);
+  });
+});
+
 const url = process.env.TEST_DATABASE_URL;
 const FIGMA_URL = `https://www.figma.com/design/${FILE_KEY}/Landing?node-id=1-2`;
 
@@ -583,6 +612,17 @@ describe.skipIf(!url)('figma_import run', () => {
       { kind: 'kit', component: 'Features' },
       { kind: 'custom' },
       { kind: 'kit', component: 'Cta' },
+    ]);
+    // D29g: the follow-up's data is stored with the import, not re-read from the cache later.
+    expect(imp!.customSections).toEqual([
+      {
+        index: 2,
+        insertAfter: { position: 1, component: 'Features' },
+        width: 1440,
+        height: 600,
+        texts: [`Find the forge`],
+        images: [],
+      },
     ]);
 
     const evs = await eventsOf(runId);

@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -21,6 +25,7 @@ vi.mock('./auth', () => ({ getSession: async () => ({ user: { id: userId } }) })
 vi.mock('./db', () => ({ getDb: () => holder.db }));
 vi.mock('./queue', () => ({ enqueue: holder.enqueue }));
 
+const assetsDir = mkdtempSync(path.join(tmpdir(), 'pf-runs-assets-'));
 const testEnv = {
   DATABASE_URL: 'postgres://localhost/test',
   APP_URL: 'http://localhost:3000',
@@ -32,7 +37,7 @@ const testEnv = {
   PREVIEW_TOKEN_SECRET: 'y'.repeat(32),
   GITHUB_WEBHOOK_SECRET: 'hook',
   WORKSPACES_DIR: '/tmp/ws',
-  ASSETS_DIR: '/tmp/assets',
+  ASSETS_DIR: assetsDir,
   LP_KIT_VERSION: '1.4.0',
   PROVIDER_KEY_SECRET: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
 };
@@ -123,6 +128,7 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
   afterAll(async () => {
     vi.unstubAllEnvs();
     await pool.end();
+    await rm(assetsDir, { recursive: true, force: true });
   });
 
   it('stores trimmed intake input in runs.input and enqueues the run', async () => {
@@ -328,6 +334,8 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
         input: { url: FIGMA_URL, tokens },
       });
       expect(holder.enqueue).toHaveBeenCalledWith('run', { runId });
+      // The worker's assets mount is read-only, so the folder its image processing writes into exists already.
+      expect((await stat(path.join(assetsDir, 'processed', projectId))).isDirectory()).toBe(true);
       // One active run per project, as for every kind.
       const again = await send({ kind: 'figma_import', url: FIGMA_URL });
       expect(again.status).toBe(409);
@@ -366,11 +374,13 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
 
     it('answers 409 figma_not_connected without a saved token and queues nothing', async () => {
       await deleteProviderKey(db, userId, 'figma');
+      await rm(path.join(assetsDir, 'processed'), { recursive: true, force: true });
       const before = await runCount();
       const res = await send({ kind: 'figma_import', url: FIGMA_URL });
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({ error: 'figma_not_connected' });
       expect(await runCount()).toBe(before);
+      await expect(stat(path.join(assetsDir, 'processed', projectId))).rejects.toThrow();
       expect(holder.enqueue).not.toHaveBeenCalled();
     });
 

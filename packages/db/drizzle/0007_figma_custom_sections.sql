@@ -1,0 +1,1 @@
+ALTER TABLE "figma_imports" ADD COLUMN "custom_sections" jsonb DEFAULT '[]'::jsonb NOT NULL;

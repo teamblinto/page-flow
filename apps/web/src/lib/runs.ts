@@ -1,3 +1,5 @@
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
 import { aiModels, assets, getProviderKeyInfo, messages, runs, type Db } from '@page-flow/db';
 import {
   FIGMA_TOKEN_PROVIDER,
@@ -11,6 +13,7 @@ import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { HttpError, isUniqueViolation } from './api';
 import { getDb } from './db';
+import { env } from './env';
 import { enqueue } from './queue';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -168,6 +171,11 @@ export async function startRun({
     // The worker uses the run creator's own token, so a run without one could only fail.
     if (!(await getProviderKeyInfo(db, user.id, FIGMA_TOKEN_PROVIDER)))
       throw new HttpError(409, 'figma_not_connected');
+    // The worker's ASSETS_DIR is read-only (D5), so web creates the folder the intake container writes the
+    // processed Figma images into, as the upload route does.
+    await mkdir(path.join(/*turbopackIgnore: true*/ env().ASSETS_DIR, 'processed', projectId), {
+      recursive: true,
+    });
   }
   const retry =
     body.kind === 'edit' && body.retryOfRunId && body.aiModelId

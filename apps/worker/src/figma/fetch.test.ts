@@ -11,6 +11,7 @@ import {
   PROVIDER_KEY_VERSION,
 } from '@page-flow/shared';
 import type { FigmaCacheKey } from '@page-flow/db';
+import { processImage } from '../jobs/asset-process.js';
 import { FigmaFetchError, type FigmaFetchErrorCode } from './errors.js';
 import { fetchFigmaDesignWith, type FigmaDeps } from './fetch.js';
 import {
@@ -133,6 +134,7 @@ async function harness(
       assets.push(a);
       return { ...a, processedMime: input.processedMime };
     },
+    processImage,
     workspacesDir: dirs.workspaces,
     workspacesHostDir: '/host/workspaces',
   };

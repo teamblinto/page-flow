@@ -19,7 +19,7 @@ import {
 } from '@page-flow/shared';
 import type { z } from 'zod';
 import type { FigmaCacheKey } from '@page-flow/db';
-import { processImage } from '../jobs/asset-process.js';
+import type { ProcessImageResult } from '../jobs/asset-process.js';
 import {
   createFigmaClient,
   figmaPaths,
@@ -59,6 +59,8 @@ export type FigmaDeps = TokenDeps & {
   insertAsset: (
     input: FigmaAssetInput,
   ) => Promise<{ id: string; processedHash: string | null; processedMime: string | null }>;
+  /** `processImage` (jobs/asset-process.ts): the intake `process` container for one downloaded image. */
+  processImage: (projectId: string, hostSource: string) => Promise<ProcessImageResult>;
   /** `env.WORKSPACES_DIR` / `env.WORKSPACES_HOST_DIR`: the per-job folder, as the worker and Docker see it. */
   workspacesDir: string;
   workspacesHostDir: string;
@@ -311,7 +313,7 @@ async function importImages(a: {
     }
     // shortcut: the container run has no abort signal, so the import deadline is checked only between images (one
     // run can overrun it by PROCESS_TIMEOUT_MS); pass the signal to runOneShot if that shows up.
-    const out = await processImage(projectId, path.posix.join(hostDir, name));
+    const out = await deps.processImage(projectId, path.posix.join(hostDir, name));
     if (!out.ok) {
       log.warn({ reason: out.reason }, 'figma image processing failed');
       return 'failed';

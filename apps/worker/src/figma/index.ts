@@ -54,7 +54,10 @@ export async function fetchFigmaDesign(
   return fetchFigmaDesignWith(ctx.log, opts, figmaDeps(ctx));
 }
 
-/** The production dependencies: global fetch, the project-scoped cache, the BYOK key ring and `insertFigmaAsset`. */
+/**
+ * The production dependencies: global fetch, the project-scoped cache, the BYOK key ring, `insertFigmaAsset` and
+ * the intake image processing.
+ */
 export function figmaDeps(ctx: Pick<Ctx, 'db'>): FigmaDeps {
   return {
     fetch: (input, init) => fetch(input, init),
@@ -67,6 +70,10 @@ export function figmaDeps(ctx: Pick<Ctx, 'db'>): FigmaDeps {
       put: (key, body) => putFigmaCache(ctx.db, key, body),
     },
     insertAsset: (input) => insertFigmaAsset(ctx.db, input),
+    // Loaded on use: asset-process pulls in the Docker client, which is built from env on load, and every module
+    // that imports jobs/run.ts (tests included) would otherwise load it through this one.
+    processImage: async (projectId, hostSource) =>
+      (await import('../jobs/asset-process.js')).processImage(projectId, hostSource),
     workspacesDir: env.WORKSPACES_DIR,
     workspacesHostDir: env.WORKSPACES_HOST_DIR,
   };

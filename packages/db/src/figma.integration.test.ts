@@ -7,6 +7,7 @@ import {
   figmaAssetPath,
   PAGE_SPEC_SCHEMA_VERSION,
   PROVIDER_KEY_VERSION,
+  type FigmaCustomSections,
   type FigmaMapping,
   type PageSpec,
 } from '@page-flow/shared';
@@ -50,6 +51,16 @@ const mapping: FigmaMapping = {
   ],
 };
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const customSections: FigmaCustomSections = [
+  {
+    index: 1,
+    insertAfter: { position: 0, component: 'Hero' },
+    width: 1440,
+    height: 600,
+    texts: ['Odd bit'],
+    images: [`/assets/${sha('odd')}.webp`],
+  },
+];
 
 describe.skipIf(!url)('figma import db contract', () => {
   const { db, pool } = createDb(url ?? '');
@@ -80,6 +91,7 @@ describe.skipIf(!url)('figma import db contract', () => {
     nodeId: '1:2',
     version: '100',
     mapping,
+    customSections,
     renderAssetId: null,
     createdBy: userId,
   });
@@ -196,6 +208,19 @@ describe.skipIf(!url)('figma import db contract', () => {
     await expect(
       insertFigmaImport(db, { ...base(projectA, own.id), mapping: badMapping }),
     ).rejects.toThrow();
+    // Custom sections must be valid and be exactly the mapping's custom ones.
+    for (const bad of [
+      [{ ...customSections[0]!, images: ['/etc/passwd'] }],
+      [],
+      [{ ...customSections[0]!, index: 0 }],
+      [...customSections, { ...customSections[0]!, index: 2 }],
+    ])
+      await expect(
+        insertFigmaImport(db, {
+          ...base(projectA, own.id),
+          customSections: bad as FigmaCustomSections,
+        }),
+      ).rejects.toThrow();
     expect(
       await db.select().from(figmaImports).where(eq(figmaImports.projectId, projectA)),
     ).toHaveLength(0);
@@ -217,7 +242,14 @@ describe.skipIf(!url)('figma import db contract', () => {
       renderAssetId: render.id,
     });
     const latest = await readLatestFigmaImport(db, projectA);
-    expect(latest).toMatchObject({ id, runId, pageSpecId: own.id, mapping, customRunId: null });
+    expect(latest).toMatchObject({
+      id,
+      runId,
+      pageSpecId: own.id,
+      mapping,
+      customSections,
+      customRunId: null,
+    });
     expect(await readFigmaImportBySpec(db, projectA, own.id)).toEqual(latest);
     expect(await readFigmaImportBySpec(db, projectB, own.id)).toBeNull();
     expect(await readLatestFigmaImport(db, projectB)).toBeNull();

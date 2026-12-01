@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { createDb, insertFigmaImport, insertPageSpec, runs, user } from '@page-flow/db';
-import { type FigmaMapping, PAGE_SPEC_SCHEMA_VERSION, type PageSpec } from '@page-flow/shared';
+import {
+  type FigmaCustomSections,
+  type FigmaMapping,
+  PAGE_SPEC_SCHEMA_VERSION,
+  type PageSpec,
+} from '@page-flow/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getLatestFigmaImport } from './figma-imports';
 import { createProject } from './projects';
@@ -18,6 +23,16 @@ const mapping: FigmaMapping = {
     { index: 1, nodeId: '1:4', name: 'Odd', target: { kind: 'custom' } },
   ],
 };
+const customSections: FigmaCustomSections = [
+  {
+    index: 1,
+    insertAfter: { position: 0, component: 'Hero' },
+    width: 1440,
+    height: 600,
+    texts: ['Odd'],
+    images: [],
+  },
+];
 
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database.
 const url = process.env.TEST_DATABASE_URL;
@@ -95,6 +110,7 @@ describe.skipIf(!url)('GET /api/projects/:id/figma-imports/latest', () => {
       nodeId: '1:1',
       version: '1',
       mapping,
+      customSections,
       renderAssetId: null,
       createdBy: owner,
     });
@@ -107,6 +123,7 @@ describe.skipIf(!url)('GET /api/projects/:id/figma-imports/latest', () => {
       nodeId: '1:2',
       version: '2',
       mapping,
+      customSections,
       renderAssetId: null,
       createdBy: owner,
     });

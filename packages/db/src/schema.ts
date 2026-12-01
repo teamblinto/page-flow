@@ -499,6 +499,9 @@ export const figmaImports = pgTable(
     // FigmaMapping; always re-parsed with figmaMappingSchema.
     mapping: jsonb('mapping').notNull(),
     renderAssetId: uuid('render_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+    // FigmaCustomSections (D29g): what the follow-up edit run builds, kept here because figma_cache is pruned.
+    // Always re-parsed with figmaCustomSectionsSchema.
+    customSections: jsonb('custom_sections').notNull().default([]),
     // D29g: the follow-up edit run that builds the custom sections.
     customRunId: uuid('custom_run_id').references(() => runs.id, { onDelete: 'set null' }),
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),

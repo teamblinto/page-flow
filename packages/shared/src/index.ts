@@ -248,6 +248,49 @@ export const figmaImportRunInputSchema = z.strictObject({
 });
 export type FigmaImportRunInput = z.infer<typeof figmaImportRunInputSchema>;
 
+/** `/assets/<sha256>.<ext>` and nothing else: the path a page uses for a ready image (D24). */
+const assetPathSchema = z
+  .string()
+  .max(80)
+  .refine((p) => {
+    const [ref, ...more] = assetRefs(p);
+    return (
+      ref !== undefined &&
+      more.length === 0 &&
+      SHA256_HEX_RE.test(ref.hash) &&
+      p === `/assets/${ref.hash}.${ref.ext}`
+    );
+  }, 'not an /assets/<sha256>.<ext> path');
+
+const sectionIndexSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(FIGMA_LIMITS.maxSections - 1);
+
+/**
+ * `figma_imports.custom_sections` (D29g): what the follow-up edit run needs per custom section, written by the
+ * import run from the design it fetched, so the follow-up never depends on the pruned `figma_cache`. Texts are capped
+ * as in `figmaSectionSchema`; component and file names are derived from `index` when the run is queued.
+ */
+export const figmaCustomSectionsSchema = z
+  .array(
+    z.strictObject({
+      index: sectionIndexSchema,
+      /** The kit section it follows: its position among the page's kit sections and its component; null = first. */
+      insertAfter: z
+        .strictObject({ position: sectionIndexSchema, component: z.string().min(1).max(100) })
+        .nullable(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+      texts: z.array(z.string().max(5_000)).max(200),
+      images: z.array(assetPathSchema).max(FIGMA_LIMITS.maxImages),
+    }),
+  )
+  .max(FIGMA_LIMITS.maxSections)
+  .refine((s) => new Set(s.map((x) => x.index)).size === s.length, 'duplicate section index');
+export type FigmaCustomSections = z.infer<typeof figmaCustomSectionsSchema>;
+
 /** D6 pattern: a new version adds a new literal plus an upgrade function; v1 is never changed. */
 export const PAGE_SPEC_SCHEMA_VERSION = 1;
 
