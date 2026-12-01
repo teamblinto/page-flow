@@ -281,6 +281,82 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
     ]);
   });
 
+  it('starts no second follow-up when the same spec is generated again', async () => {
+    const { projectId, runId, importId } = await setup(['Hero', null]);
+    await handleRun(ctx, { runId }, new AbortController().signal);
+    const first = (await runsOf(projectId))[1]!;
+    // The follow-up finished; weeks later someone regenerates from the same approved spec.
+    await db
+      .update(runs)
+      .set({ status: 'succeeded', finishedAt: new Date() })
+      .where(eq(runs.id, first.id));
+    const [again] = await db
+      .insert(runs)
+      .values({ projectId, kind: 'generate', createdBy: memberId })
+      .returning();
+    send.mockClear();
+
+    await handleRun(ctx, { runId: again!.id }, new AbortController().signal);
+
+    const all = await runsOf(projectId);
+    expect(all.map((r) => [r.kind, r.status])).toEqual([
+      ['generate', 'succeeded'],
+      ['edit', 'succeeded'],
+      ['generate', 'succeeded'],
+    ]);
+    expect(send).not.toHaveBeenCalledWith(JOBS.run, expect.anything());
+    const [imp] = await db.select().from(figmaImports).where(eq(figmaImports.id, importId!));
+    expect(imp!.customRunId).toBe(first.id);
+  });
+
+  it('starts at most one follow-up for concurrent attempts', async () => {
+    const { projectId, runId, importId } = await setup(['Hero', null]);
+    await db
+      .update(runs)
+      .set({ status: 'succeeded', finishedAt: new Date() })
+      .where(eq(runs.id, runId));
+    const [spec1] = await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId));
+    const started = await Promise.all(
+      [0, 1, 2].map(() => startFigmaCustomRun(ctx, { projectId, specId: spec1!.id })),
+    );
+    const ids = started.filter((id): id is string => id !== null);
+    expect(ids).toHaveLength(1);
+    const edits = (await runsOf(projectId)).filter((r) => r.kind === 'edit');
+    expect(edits.map((r) => r.id)).toEqual(ids);
+    expect(send.mock.calls.filter(([job]) => job === JOBS.run)).toEqual([
+      [JOBS.run, { runId: ids[0] }],
+    ]);
+    const [imp] = await db.select().from(figmaImports).where(eq(figmaImports.id, importId!));
+    expect(imp!.customRunId).toBe(ids[0]);
+    // Even with no run active any more, the recorded follow-up is never started again.
+    await db
+      .update(runs)
+      .set({ status: 'succeeded', finishedAt: new Date() })
+      .where(eq(runs.id, ids[0]!));
+    expect(await startFigmaCustomRun(ctx, { projectId, specId: spec1!.id })).toBeNull();
+    expect((await runsOf(projectId)).filter((r) => r.kind === 'edit')).toHaveLength(1);
+  });
+
+  it('lets a later generate start the follow-up when queueing it failed', async () => {
+    const { projectId, runId, importId } = await setup(['Hero', null]);
+    await db
+      .update(runs)
+      .set({ status: 'succeeded', finishedAt: new Date() })
+      .where(eq(runs.id, runId));
+    const [spec1] = await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId));
+    send.mockRejectedValueOnce(new Error('queue down'));
+    await expect(startFigmaCustomRun(ctx, { projectId, specId: spec1!.id })).rejects.toThrow();
+    const [failed] = (await runsOf(projectId)).filter((r) => r.kind === 'edit');
+    expect(failed).toMatchObject({ status: 'failed' });
+    let [imp] = await db.select().from(figmaImports).where(eq(figmaImports.id, importId!));
+    expect(imp!.customRunId).toBeNull();
+
+    const next = await startFigmaCustomRun(ctx, { projectId, specId: spec1!.id });
+    expect(next).not.toBeNull();
+    [imp] = await db.select().from(figmaImports).where(eq(figmaImports.id, importId!));
+    expect(imp!.customRunId).toBe(next);
+  });
+
   it('skips the follow-up while another run of the project is active', async () => {
     const { projectId } = await setup(['Hero', null]);
     const [spec1] = await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId));

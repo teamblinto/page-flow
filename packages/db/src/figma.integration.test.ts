@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   assets,
   auditLog,
+  clearFigmaImportCustomRun,
   createDb,
   figmaCache,
   figmaImports,
@@ -263,6 +264,19 @@ describe.skipIf(!url)('figma import db contract', () => {
     expect(await setFigmaImportCustomRun(db, projectB, id, foreignRun)).toBe(false);
     expect(await setFigmaImportCustomRun(db, projectA, id, editRun)).toBe(true);
     expect((await readLatestFigmaImport(db, projectA))?.customRunId).toBe(editRun);
+    // onlyIfUnset never replaces a recorded follow-up; clearing only forgets that same run.
+    const otherRun = await newRun(projectA);
+    expect(await setFigmaImportCustomRun(db, projectA, id, otherRun, { onlyIfUnset: true })).toBe(
+      false,
+    );
+    expect(await clearFigmaImportCustomRun(db, projectA, id, otherRun)).toBe(false);
+    expect(await clearFigmaImportCustomRun(db, projectB, id, editRun)).toBe(false);
+    expect((await readLatestFigmaImport(db, projectA))?.customRunId).toBe(editRun);
+    expect(await clearFigmaImportCustomRun(db, projectA, id, editRun)).toBe(true);
+    expect(await setFigmaImportCustomRun(db, projectA, id, otherRun, { onlyIfUnset: true })).toBe(
+      true,
+    );
+    expect((await readLatestFigmaImport(db, projectA))?.customRunId).toBe(otherRun);
   });
 
   it('dedupes figma assets per project and refuses bad input', async () => {

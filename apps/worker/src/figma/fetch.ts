@@ -61,6 +61,10 @@ export type FigmaDeps = TokenDeps & {
   ) => Promise<{ id: string; processedHash: string | null; processedMime: string | null }>;
   /** `processImage` (jobs/asset-process.ts): the intake `process` container for one downloaded image. */
   processImage: (projectId: string, hostSource: string) => Promise<ProcessImageResult>;
+  /** The `process` container's own timeout: an image starts processing only with at least this left. */
+  processTimeoutMs: number;
+  /** The clock the import deadline is measured on (`Date.now`). */
+  now: () => number;
   /** `env.WORKSPACES_DIR` / `env.WORKSPACES_HOST_DIR`: the per-job folder, as the worker and Docker see it. */
   workspacesDir: string;
   workspacesHostDir: string;
@@ -108,8 +112,9 @@ export async function fetchFigmaDesignWith(
   deps: FigmaDeps,
 ): Promise<FetchFigmaDesignResult> {
   const deadline = timeoutSignal(opts.signal, deps.limits.importTimeoutMs);
+  const deadlineAt = deps.now() + deps.limits.importTimeoutMs;
   try {
-    return await run(log, opts, deps, deadline.signal);
+    return await run(log, opts, deps, { signal: deadline.signal, deadlineAt });
   } catch (err) {
     if (err instanceof FigmaFetchError) {
       log.warn({ projectId: opts.projectId, code: err.code }, 'figma fetch failed');
@@ -128,7 +133,7 @@ async function run(
   log: FigmaLog,
   opts: FetchOpts,
   deps: FigmaDeps,
-  signal: AbortSignal,
+  { signal, deadlineAt }: { signal: AbortSignal; deadlineAt: number },
 ): Promise<FetchFigmaDesignResult> {
   const { projectId, userId, jobId } = opts;
   const fileKey = figmaApiFileKey(opts.url);
@@ -234,6 +239,7 @@ async function run(
     log,
     deps,
     signal,
+    deadlineAt,
     projectId,
     userId,
     jobId,
@@ -266,6 +272,8 @@ async function importImages(a: {
   log: FigmaLog;
   deps: FigmaDeps;
   signal: AbortSignal;
+  /** The import deadline on `deps.now`. */
+  deadlineAt: number;
   projectId: string;
   userId: string;
   jobId: string;
@@ -311,8 +319,10 @@ async function importImages(a: {
       log.warn({ reason: dl.reason, status: dl.status }, 'figma image download failed');
       return dl.status === 403 || dl.status === 404 ? 'expired' : 'failed';
     }
-    // shortcut: the container run has no abort signal, so the import deadline is checked only between images (one
-    // run can overrun it by PROCESS_TIMEOUT_MS); pass the signal to runOneShot if that shows up.
+    // shortcut: the container run takes no abort signal, so an image is processed only while at least the
+    // container's timeout is left before the import deadline; with 180 s and 120 s every image must start processing
+    // within the first 60 s of the import. Pass the signal to runOneShot if imports with many fills time out.
+    if (a.deadlineAt - deps.now() < deps.processTimeoutMs) throw new FigmaFetchError('timeout');
     const out = await deps.processImage(projectId, path.posix.join(hostDir, name));
     if (!out.ok) {
       log.warn({ reason: out.reason }, 'figma image processing failed');

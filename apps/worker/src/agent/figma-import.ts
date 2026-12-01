@@ -1,6 +1,3 @@
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
 import { desc, eq } from 'drizzle-orm';
 import {
   briefs,
@@ -11,6 +8,7 @@ import {
   runs,
 } from '@page-flow/db';
 import {
+  ASSETS_MANIFEST_PREFIX,
   FIGMA_LIMITS,
   figmaDesignSchema,
   figmaImportRunInputSchema,
@@ -32,6 +30,7 @@ import { FIGMA_IMPORT_MESSAGES, figmaCustomSections, mapFigmaDesign } from './fi
 import { recordLlmCall, runBudget, RUN_TIME_LIMIT_MS } from './loop.js';
 import { resolveModel } from './models.js';
 import { loadTokens, type Caller } from './plan.js';
+import { readManifestAsset } from '../workspace/assets.js';
 
 export {
   checkFigmaOutline,
@@ -44,21 +43,27 @@ export {
 
 type Run = typeof runs.$inferSelect;
 
-/** The render's processed bytes, read and re-hashed the way intake reads processed uploads. */
-async function readRender(
+/**
+ * The render's processed bytes, read with the manifest checks (regular file, no symlink, same inode, size cap,
+ * sha256): every `process` container of the project can write `processed/<projectId>/`. Any failure is fixed text.
+ */
+export async function readFigmaRender(
+  assetsDir: string,
   projectId: string,
   render: FigmaImageAsset,
 ): Promise<{ data: Uint8Array; mediaType: string }> {
   const mime = Object.entries(PROCESSED_IMAGE_EXT).find(([, e]) => e === render.ext)?.[0];
   if (!SHA256_HEX_RE.test(render.processedHash) || !mime)
     throw new Error(FIGMA_IMPORT_MESSAGES.renderUnreadable);
-  const bytes = await readFile(
-    path.join(env.ASSETS_DIR, 'processed', projectId, `${render.processedHash}.${render.ext}`),
-  ).catch(() => {
+  const bytes = await readManifestAsset({
+    assetsDir,
+    projectId,
+    manifestPath: `${ASSETS_MANIFEST_PREFIX}${render.processedHash}.${render.ext}`,
+    hash: render.processedHash,
+    maxBytes: FIGMA_LIMITS.maxImageBytes,
+  }).catch(() => {
     throw new Error(FIGMA_IMPORT_MESSAGES.renderUnreadable);
   });
-  if (createHash('sha256').update(bytes).digest('hex') !== render.processedHash)
-    throw new Error(FIGMA_IMPORT_MESSAGES.renderUnreadable);
   return { data: bytes, mediaType: mime };
 }
 
@@ -119,7 +124,7 @@ export async function runFigmaImport(opts: {
   )
     throw new Error(FIGMA_FETCH_MESSAGES.invalid_response);
   const design = parsed.data;
-  const render = await readRender(run.projectId, fetched.render);
+  const render = await readFigmaRender(env.ASSETS_DIR, run.projectId, fetched.render);
 
   let tokens = 0;
   let cost = 0;
