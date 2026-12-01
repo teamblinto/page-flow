@@ -10,6 +10,7 @@ import {
   type LanguageModel,
   type LanguageModelUsage,
   type ModelMessage,
+  type UserContent,
 } from 'ai';
 import { desc, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
@@ -49,11 +50,13 @@ Map brand colours onto theme tokens in "theme": token is a name from "colorToken
 const SECTION_TASK = `Write the props for one section of the page: the component in "component". Follow its props schema; "exampleProps" shows the shape. Never put colours in props.`;
 
 const HEX_RE = /^#[0-9a-f]{6}$/i;
+/** At most 8 `{ token, color }` mappings of a brand colour onto a kit `color` token. */
+export const themeMappingsSchema = z
+  .array(z.strictObject({ token: z.string().min(1).max(100), color: z.string().regex(HEX_RE) }))
+  .max(8);
 const outlineSchema = z.strictObject({
   sections: z.array(z.string().min(1).max(100)).min(1).max(MAX_SECTIONS),
-  theme: z
-    .array(z.strictObject({ token: z.string().min(1).max(100), color: z.string().regex(HEX_RE) }))
-    .max(8),
+  theme: themeMappingsSchema,
 });
 
 // llm_calls has no error column, so a failed call is logged with unknown usage as zero tokens.
@@ -69,7 +72,7 @@ const ZERO_USAGE: LanguageModelUsage = {
   totalTokens: undefined,
 };
 
-type Check<T> = { value: T } | { forModel: string[]; forStream: string[] };
+export type Check<T> = { value: T } | { forModel: string[]; forStream: string[] };
 
 const pathOf = (error: string) => error.split(': ')[0];
 
@@ -95,8 +98,20 @@ function checkOutline(
     forModel.push(`sections.${i}: unknown component "${name}"; use a name from "components"`);
     forStream.push(`sections.${i}: unknown component`);
   });
+  checkTheme(r.data.theme, colorTokens, brandColors, forModel, forStream);
+  return forModel.length ? { forModel, forStream } : { value: r.data };
+}
+
+/** Each mapping sets a distinct token from `colorTokens` to one of `brandColors`; errors are appended. */
+export function checkTheme(
+  theme: { token: string; color: string }[],
+  colorTokens: string[],
+  brandColors: string[],
+  forModel: string[],
+  forStream: string[],
+): void {
   const seen = new Set<string>();
-  r.data.theme.forEach(({ token, color }, i) => {
+  theme.forEach(({ token, color }, i) => {
     if (!colorTokens.includes(token) || seen.has(token)) {
       forModel.push(`theme.${i}.token: "${token}" is not an unused name from "colorTokens"`);
       forStream.push(`theme.${i}.token: invalid`);
@@ -107,10 +122,9 @@ function checkOutline(
       forStream.push(`theme.${i}.color: invalid`);
     }
   });
-  return forModel.length ? { forModel, forStream } : { value: r.data };
 }
 
-function checkSection(
+export function checkSection(
   json: unknown,
   catalog: Catalog,
   component: string,
@@ -125,35 +139,37 @@ function checkSection(
   return { forModel: v.errors, forStream: v.errors.map((e) => `${pathOf(e)}: invalid`) };
 }
 
-/**
- * Plan core, without the DB: one outline call, then one small call per section. Each answer is
- * validated in code and repaired once with its errors; repairs across the run stop at MAX_REPAIRS.
- * Run events carry error paths and component names only, never brief content.
- */
-export async function planSpec(opts: {
+/** A model to call and how to record each call (llm_calls) with its tokens and cost. */
+export type Caller = {
   model: LanguageModel;
-  catalog: Catalog;
-  kit: ThemeTokens;
-  brief: PageBrief;
-  emit: (e: RunEvent) => Promise<unknown>;
-  log: Pick<Logger, 'warn'>;
-  signal: AbortSignal;
-  maxCalls?: number;
-  budget: { maxTokens: number; maxCost: number };
-  /** Records one model call and returns its tokens and cost. */
   onUsage: (
     usage: LanguageModelUsage,
     latencyMs: number,
   ) => Promise<{ tokens: number; cost: number }>;
-}): Promise<PageSpec> {
-  const { model, catalog, kit, brief, emit, signal, budget } = opts;
+};
+
+/**
+ * Structured-output calls with no tools, shared by plan and the Figma import (D29f). Every call counts against
+ * `maxCalls` (≤ MAX_STEPS) and the run budget; each answer is checked in code and repaired once with its errors, and
+ * repairs across the run stop at MAX_REPAIRS. `what` names the run in errors and logs.
+ */
+export function createAsker(opts: {
+  instructions: string;
+  what: string;
+  emit: (e: RunEvent) => Promise<unknown>;
+  log: Pick<Logger, 'warn'>;
+  signal: AbortSignal;
+  maxCalls?: number | undefined;
+  budget: { maxTokens: number; maxCost: number };
+}) {
+  const { emit, signal, budget, what } = opts;
   const maxCalls = Math.min(opts.maxCalls ?? MAX_STEPS, MAX_STEPS);
   let calls = 0;
   let repairs = 0;
   let tokens = 0;
   let cost = 0;
 
-  async function call(messages: ModelMessage[], schema: FlexibleSchema<unknown>) {
+  async function call(caller: Caller, messages: ModelMessage[], schema: FlexibleSchema<unknown>) {
     if (calls >= maxCalls) throw new Error(`run stopped after ${calls} model calls`);
     if (tokens > budget.maxTokens || cost > budget.maxCost) {
       throw new Error(`run stopped: budget exceeded (${tokens} tokens, $${cost.toFixed(4)})`);
@@ -165,8 +181,8 @@ export async function planSpec(opts: {
     let failed: unknown;
     try {
       const result = await generateText({
-        model,
-        instructions: SYSTEM_RULES,
+        model: caller.model,
+        instructions: opts.instructions,
         messages,
         output: Output.object({ schema }),
         abortSignal: signal,
@@ -180,28 +196,29 @@ export async function planSpec(opts: {
       } else failed = err;
     }
     // Every call is a step in llm_calls, even one that failed before the provider reported usage.
-    const used = await opts.onUsage(usage ?? ZERO_USAGE, Date.now() - started);
+    const used = await caller.onUsage(usage ?? ZERO_USAGE, Date.now() - started);
     tokens += used.tokens;
     cost += used.cost;
     if (signal.aborted) throw new Error('run stopped: time limit reached or worker shutting down');
     if (failed) {
       // Provider errors hold the request body (the whole prompt); keep only name and status.
       const status = APICallError.isInstance(failed) ? failed.statusCode : undefined;
-      opts.log.warn({ name: (failed as Error).name, status }, 'plan model call failed');
+      opts.log.warn({ name: (failed as Error).name, status }, `${what} model call failed`);
       throw new Error(`model call failed (${status ?? 'no status'})`);
     }
     return text;
   }
 
   async function ask<T>(
+    caller: Caller,
     label: string,
-    prompt: string,
+    prompt: UserContent,
     schema: FlexibleSchema<unknown>,
     check: (json: unknown) => Check<T>,
   ): Promise<T> {
     const messages: ModelMessage[] = [{ role: 'user', content: prompt }];
     for (let attempt = 1; ; attempt++) {
-      const text = await call(messages, schema);
+      const text = await call(caller, messages, schema);
       let result: Check<T>;
       try {
         result = text
@@ -225,7 +242,7 @@ export async function planSpec(opts: {
       if (attempt >= 2)
         throw new Error(`The ${label} still did not validate after a repair attempt.`);
       if (repairs >= MAX_REPAIRS)
-        throw new Error(`The plan needed more than ${MAX_REPAIRS} repairs.`);
+        throw new Error(`The ${what} needed more than ${MAX_REPAIRS} repairs.`);
       repairs++;
       messages.push(
         { role: 'assistant', content: text || '(no answer)' },
@@ -237,11 +254,37 @@ export async function planSpec(opts: {
     }
   }
 
+  return { ask };
+}
+
+/**
+ * Plan core, without the DB: one outline call, then one small call per section. Each answer is
+ * validated in code and repaired once with its errors; repairs across the run stop at MAX_REPAIRS.
+ * Run events carry error paths and component names only, never brief content.
+ */
+export async function planSpec(opts: {
+  model: LanguageModel;
+  catalog: Catalog;
+  kit: ThemeTokens;
+  brief: PageBrief;
+  emit: (e: RunEvent) => Promise<unknown>;
+  log: Pick<Logger, 'warn'>;
+  signal: AbortSignal;
+  maxCalls?: number;
+  budget: { maxTokens: number; maxCost: number };
+  /** Records one model call and returns its tokens and cost. */
+  onUsage: Caller['onUsage'];
+}): Promise<PageSpec> {
+  const { catalog, kit, brief, emit } = opts;
+  const caller: Caller = { model: opts.model, onUsage: opts.onUsage };
+  const { ask } = createAsker({ ...opts, instructions: SYSTEM_RULES, what: 'plan' });
+
   const bg = backgroundToken(kit);
   const colorTokens = Object.keys(kit.color ?? {}).filter((t) => t !== bg);
   const brandColors = (brief.brand?.colors ?? []).map((c) => c.toLowerCase());
   // JSON-encoded so brief text cannot close a delimiter and pose as instructions.
   const outline = await ask(
+    caller,
     'outline',
     `${OUTLINE_TASK}\n\n${JSON.stringify({
       brief,
@@ -257,6 +300,7 @@ export async function planSpec(opts: {
   for (const [i, name] of outline.sections.entries()) {
     const component = catalog.components.find((c) => c.name === name)!;
     const props = await ask(
+      caller,
       `section ${i + 1} (${name})`,
       `${SECTION_TASK}\n\n${JSON.stringify({
         brief,
@@ -274,7 +318,7 @@ export async function planSpec(opts: {
   return { schemaVersion: PAGE_SPEC_SCHEMA_VERSION, sections, theme };
 }
 
-async function loadTokens(kitVersion: string): Promise<ThemeTokens> {
+export async function loadTokens(kitVersion: string): Promise<ThemeTokens> {
   // loadCatalog has already checked kitVersion, so it cannot climb out of KITS_DIR.
   const text = await readFile(path.join(env.KITS_DIR, kitVersion, 'tokens.json'), 'utf8').catch(
     (err: NodeJS.ErrnoException) => {
