@@ -11,7 +11,7 @@ import {
   type FigmaCustomSections,
   type FigmaMapping,
 } from '@page-flow/shared';
-import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, sql } from 'drizzle-orm';
 import type { Db } from './client.js';
 import { assets, figmaCache, figmaImports, pageSpecs, runs } from './schema.js';
 
@@ -144,22 +144,52 @@ export async function readFigmaImportBySpec(
   return row ? toImport(row) : null;
 }
 
-/** D29g: records the follow-up edit run. False when the import is not in the project; throws for a foreign run. */
+/**
+ * D29g: records the follow-up edit run. False when the import is not in the project, or, with `onlyIfUnset`, when it
+ * already has one; throws for a foreign run. Pass the transaction that inserted the run: with `onlyIfUnset` the
+ * conditional update takes the row lock, so a concurrent caller waits and then sees the run already set.
+ */
 export async function setFigmaImportCustomRun(
+  db: Db | Tx,
+  projectId: string,
+  importId: string,
+  runId: string,
+  opts: { onlyIfUnset?: boolean } = {},
+): Promise<boolean> {
+  await assertRunInProject(db, projectId, runId);
+  const updated = await db
+    .update(figmaImports)
+    .set({ customRunId: runId })
+    .where(
+      and(
+        eq(figmaImports.id, importId),
+        eq(figmaImports.projectId, projectId),
+        opts.onlyIfUnset ? isNull(figmaImports.customRunId) : undefined,
+      ),
+    )
+    .returning({ id: figmaImports.id });
+  return updated.length > 0;
+}
+
+/** D29g: forgets a follow-up run that could not be queued, so a later generate of the spec may start one. */
+export async function clearFigmaImportCustomRun(
   db: Db,
   projectId: string,
   importId: string,
   runId: string,
 ): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    await assertRunInProject(tx, projectId, runId);
-    const updated = await tx
-      .update(figmaImports)
-      .set({ customRunId: runId })
-      .where(and(eq(figmaImports.id, importId), eq(figmaImports.projectId, projectId)))
-      .returning({ id: figmaImports.id });
-    return updated.length > 0;
-  });
+  const updated = await db
+    .update(figmaImports)
+    .set({ customRunId: null })
+    .where(
+      and(
+        eq(figmaImports.id, importId),
+        eq(figmaImports.projectId, projectId),
+        eq(figmaImports.customRunId, runId),
+      ),
+    )
+    .returning({ id: figmaImports.id });
+  return updated.length > 0;
 }
 
 /** `nodeId` is '' for file-level answers (styles, variables, image fills). */

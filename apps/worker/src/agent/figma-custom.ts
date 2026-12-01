@@ -3,6 +3,7 @@
 import { and, eq } from 'drizzle-orm';
 import {
   assets,
+  clearFigmaImportCustomRun,
   messages,
   readFigmaImportBySpec,
   runs,
@@ -85,11 +86,15 @@ const isUniqueViolation = (err: unknown): boolean => {
   return isUniqueViolation((err as { cause?: unknown }).cause);
 };
 
+/** Thrown inside the transaction to roll the new run back when the import already has its follow-up. */
+class AlreadyStarted extends Error {}
+
 /**
- * D29g: when the spec a finished `generate` run used came from a Figma import with custom sections, queue one `edit`
- * run created by the importing user, with its user message, and record it on the import. Called after the generate
- * run is finished and its lease released, so the one-active-run index and the lease cannot refuse it on our account.
- * Returns the new run id, or null when there is nothing to build or another run is already active.
+ * D29g: when the spec a finished `generate` run used came from a Figma import with custom sections and the import has
+ * no follow-up yet (the first successful generate of that spec), queue one `edit` run created by the importing user,
+ * with its user message, and record it on the import. Called after the generate run is finished and its lease
+ * released, so the one-active-run index and the lease cannot refuse it on our account. Returns the new run id, or null
+ * when there is nothing to build, the import already has its follow-up, or another run is already active.
  */
 export async function startFigmaCustomRun(
   ctx: Ctx,
@@ -97,13 +102,14 @@ export async function startFigmaCustomRun(
 ): Promise<string | null> {
   const { db, log } = ctx;
   const imp = await readFigmaImportBySpec(db, opts.projectId, opts.specId);
-  if (!imp || !imp.createdBy) return null;
+  if (!imp || !imp.createdBy || imp.customRunId) return null;
   const content = await customRunMessage(ctx, imp);
   if (!content) return null;
   const createdBy = imp.createdBy;
   let runId: string;
   try {
-    // One transaction: the edit agent reads the newest user message created no later than its run.
+    // One transaction: the edit agent reads the newest user message created no later than its run, and the
+    // conditional `custom_run_id IS NULL` update (row lock) rolls back the run of a regenerate or concurrent attempt.
     runId = await db.transaction(async (tx) => {
       const [run] = await tx
         .insert(runs)
@@ -116,9 +122,14 @@ export async function startFigmaCustomRun(
         content,
         authorId: createdBy,
       });
+      const claimed = await setFigmaImportCustomRun(tx, imp.projectId, imp.id, run!.id, {
+        onlyIfUnset: true,
+      });
+      if (!claimed) throw new AlreadyStarted();
       return run!.id;
     });
   } catch (err) {
+    if (err instanceof AlreadyStarted) return null;
     if (!isUniqueViolation(err)) throw err;
     log.warn(
       { projectId: imp.projectId, importId: imp.id },
@@ -127,10 +138,10 @@ export async function startFigmaCustomRun(
     return null;
   }
   try {
-    await setFigmaImportCustomRun(db, imp.projectId, imp.id, runId);
     await ctx.boss.send(JOBS.run, { runId });
   } catch (err) {
-    // A queued run that no job will pick up would hold the project's one active run slot.
+    // A queued run that no job will pick up would hold the project's one active run slot. Forgetting it on the
+    // import lets the next generate of this spec start the follow-up instead.
     await db
       .update(runs)
       .set({
@@ -139,6 +150,7 @@ export async function startFigmaCustomRun(
         finishedAt: new Date(),
       })
       .where(eq(runs.id, runId));
+    await clearFigmaImportCustomRun(db, imp.projectId, imp.id, runId);
     throw err;
   }
   log.info({ projectId: imp.projectId, importId: imp.id, runId }, 'figma custom sections queued');

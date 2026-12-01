@@ -29,6 +29,7 @@ export {
   setProviderKey,
 } from './provider-keys.js';
 export {
+  clearFigmaImportCustomRun,
   getFigmaCache,
   insertFigmaAsset,
   insertFigmaImport,
