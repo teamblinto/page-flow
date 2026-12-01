@@ -43,6 +43,13 @@
       "when": 1796035972228,
       "tag": "0005_user_provider_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796097257928,
+      "tag": "0006_figma_import",
+      "breakpoints": true
     }
   ]
 }

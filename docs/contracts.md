@@ -20,7 +20,7 @@ Packages build with `tsc` to `dist/` (ESM, NodeNext). Import them as `@page-flow
 ## @page-flow/shared
 
 ```ts
-export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit'] as const;                        // type RunKind
+export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit', 'figma_import'] as const;        // type RunKind; figma_import: D29
 export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;    // type RunStatus
 export const MODEL_ROLES = ['fast', 'vision', 'planner', 'coder'] as const;                     // type ModelRole
 export const PROJECT_ROLES = ['viewer', 'member', 'admin'] as const;                            // ascending; type ProjectRole
@@ -38,6 +38,7 @@ export const runEventSchema; // z.discriminatedUnion('type', ...)
 //   contrast_adjusted { token: string /* '<group>.<name>', 1-201 */; original: #rrggbb; adjusted: #rrggbb; ratioBefore: number > 0; ratioAfter: number > 0 } (D19)
 //   contrast_fallback { token: string; original: #rrggbb; fallback: #rrggbb /* kit default value */ }                                              (D19)
 //   key_source      { provider: string /* ≤64 */; source: 'user' | 'server' }  whose API key the run's model uses (BYOK); never the key
+//   figma_section_mapped { index: int ≥ 0; target: string /* 1-100: kit component name or 'custom' */ }  (D29); never Figma text or names
 //   error           { message: string }
 //   done            {}
 export type RunEvent;
@@ -62,6 +63,7 @@ export const workspaceResetPayloadSchema; // z.object({ projectId: z.uuid() }); 
 export const assetProcessPayloadSchema;   // z.object({ projectId: z.uuid(), assetId: z.uuid() }); type AssetProcessPayload
 
 export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const; // type AssetStatus; only 'ready' is listed or served
+export const ASSET_SOURCES = ['upload', 'figma'] as const;              // type AssetSource; assets.source (D29e)
 export const ASSETS_MANIFEST_PREFIX = 'public/assets/';                // manifest folder for processed images (D20)
 export const PROCESSED_IMAGE_EXT;  // { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }; type ProcessedImageMime
                                    // the only processed_mime values that get a processed_hash, and the <ext> of public/assets/<hash>.<ext>
@@ -132,6 +134,37 @@ export function keyLast4(plaintext: string): string;
 export function encryptProviderKey({ plaintext, userId, provider, secret: Buffer }): EncryptedProviderKey; // AES-256-GCM, random 96-bit IV
 export class ProviderKeyDecryptError extends Error {} // one fixed message: 'a saved API key could not be decrypted'
 export function decryptProviderKey(row: EncryptedProviderKey & { userId; provider }, ring: ProviderKeyRing): string; // throws ProviderKeyDecryptError
+
+// Figma import (packages/shared/src/figma.ts, plus the run input in index.ts). See "Figma import (D29)" below.
+export function parseFigmaUrl(url: string): FigmaUrl | null;   // type FigmaUrl = { fileKey; branchKey?; nodeId /* 'a:b' */ }
+export function figmaApiFileKey(parsed: FigmaUrl): string;     // branchKey ?? fileKey
+export const FIGMA_API_BASE = 'https://api.figma.com';
+export const FIGMA_DOWNLOAD_HOSTS;  // ['figma-alpha-api.s3.us-west-2.amazonaws.com', 's3-alpha-sig.figma.com'], exact host match
+export const FIGMA_LIMITS;          // { requestTimeoutMs, importTimeoutMs, maxJsonBytes, maxImages, maxImageBytes, maxSections,
+                                    //   maxRetryAfterSec, max429Retries, maxTokensJsonChars }
+export const FIGMA_NODE_LIMITS;     // { maxDepth: 64, maxNodes: 20_000 }
+export const FIGMA_TOKEN_PROVIDER = 'figma';  // user_provider_keys.provider of the Figma token; not in AI_PROVIDERS
+export const FIGMA_CACHE_KINDS = ['nodes', 'styles', 'variables', 'image_fills', 'renders'] as const; // type FigmaCacheKind
+export const FIGMA_ASSET_PATH_RE;   // /^figma:[A-Za-z0-9]{10,128}\/[A-Za-z0-9_-]{1,128}$/
+export function figmaAssetPath(fileKey: string, ref: string): string;  // 'figma:<fileKey>/<ref>', ref = image fill ref or 'render'
+export function countFigmaNodes(root: unknown, limits?): { count: number; depth: number }; // iterative; stops past a cap
+// Figma REST answers: accept and drop unknown keys, type and cap every field used.
+export const figmaFileVersionSchema;             // GET /v1/files/:key?depth=1 → { name, version, lastModified }
+export const figmaNodeSchema;                    // type FigmaNode (recursive): { id, name, type, visible?, children?, characters?,
+                                                 //   absoluteBoundingBox? {x,y,width,height} | null, fills?: FigmaPaint[], style?, styles? }
+export const figmaPaintSchema;                   // type FigmaPaint = { type; visible?; color? {r,g,b,a ∈ 0..1}; opacity?; imageRef? }
+export const figmaNodesResponseSchema;           // GET /v1/files/:key/nodes?ids= → { name, version, nodes: Record<id, { document: FigmaNode } | null> }
+                                                 //   depth and total node count are checked (FIGMA_NODE_LIMITS) before the tree is parsed
+export const figmaRendersResponseSchema;         // GET /v1/images/:key → { err: string | null; images: Record<id, url | null> }
+export const figmaImageFillsResponseSchema;      // GET /v1/files/:key/images → { error: boolean; status?; meta: { images: Record<ref, url> } }
+export const figmaStylesResponseSchema;          // GET /v1/files/:key/styles → { meta: { styles: { key, node_id, style_type, name, description? }[] } }
+export const figmaLocalVariablesResponseSchema;  // GET /v1/files/:key/variables/local → { meta: { variables, variableCollections } }
+export const figmaMeResponseSchema;              // GET /v1/me → { id; handle? } (email dropped)
+// Our own shapes: strict.
+export const figmaDesignSchema;      // type FigmaDesign, P14.2 produces it, P14.3 consumes it (fields in "Figma import (D29)")
+export const figmaSectionSchema;     // type FigmaSection
+export const figmaMappingSchema;     // type FigmaMapping, stored in figma_imports.mapping
+export const figmaImportRunInputSchema; // type FigmaImportRunInput = { url /* parseFigmaUrl ≠ null, ≤2048 */; tokens?: ThemeTokens /* JSON ≤ 65_536 chars */ }
 ```
 
 ## @page-flow/db
@@ -142,7 +175,7 @@ export type Db;
 export * from './schema';   // tables below + Better Auth tables: user, session, account, verification
 // tables: projects, projectMembers, projectState, assets, briefs, pageSpecs, messages,
 //         runs, llmCalls, runEvents, versions, fileContents, githubRepos, deployments,
-//         shareLinks, aiModels, modelRoles, auditLog, userProviderKeys
+//         shareLinks, aiModels, modelRoles, auditLog, userProviderKeys, figmaImports, figmaCache
 export class AccessDeniedError extends Error {}
 export function getProjectRole(db, projectId, userId): Promise<ProjectRole | null>;
 export function assertProjectAccess(db, { projectId, userId, minRole }): Promise<ProjectRole>; // throws AccessDeniedError
@@ -204,6 +237,22 @@ export function getProviderKeyInfo(db, userId, provider): Promise<ProviderKeyInf
 export function setProviderKey(db, { userId, provider, encrypted: EncryptedProviderKey, last4 }): Promise<ProviderKeyInfo>; // upsert + 'provider_key.set'
 export function deleteProviderKey(db, userId, provider): Promise<boolean>;  // false, and no audit row, when none; else 'provider_key.deleted'
 export function readEncryptedProviderKey(db, userId, provider): Promise<(EncryptedProviderKey & { userId; provider }) | null>; // worker only
+// Figma import (packages/db/src/figma.ts, D29). Scoped by projectId; a spec, run or asset id of another project throws.
+export type FigmaImportRow = { id; projectId; runId: string | null; pageSpecId: string | null; fileKey; nodeId; version;
+  mapping: FigmaMapping /* re-parsed */; renderAssetId: string | null; customRunId: string | null; createdBy: string | null; createdAt: Date };
+export function insertFigmaImport(db, { projectId, runId: string | null, pageSpecId: string, fileKey, nodeId, version,
+  mapping: FigmaMapping, renderAssetId: string | null, createdBy: string | null }): Promise<{ id: string }>; // re-parses mapping; one per spec
+export function readLatestFigmaImport(db, projectId): Promise<FigmaImportRow | null>;
+export function readFigmaImportBySpec(db, projectId, specId): Promise<FigmaImportRow | null>;
+export function setFigmaImportCustomRun(db, projectId, importId, runId): Promise<boolean>; // D29g; false when the import is not in the project
+export type FigmaCacheKey = { projectId; fileKey; version; nodeId /* '' for file-level */; kind: FigmaCacheKind };
+export function getFigmaCache(db, key: FigmaCacheKey): Promise<unknown>;          // body or null; caller re-parses with the kind's schema
+export function putFigmaCache(db, key: FigmaCacheKey, body: unknown): Promise<void>; // insert, do nothing on conflict
+export function pruneFigmaCache(db, olderThan: Date): Promise<number>;           // deletes rows created before olderThan
+export type FigmaAssetRow; // assets row
+export function insertFigmaAsset(db, { projectId, hash, processedHash, processedMime, size, filename, path, createdBy? }): Promise<FigmaAssetRow>;
+  // a `ready` row with source 'figma'; returns the existing row for the same (project, raw hash); refuses non-sha256 hashes,
+  // a processedMime outside PROCESSED_IMAGE_EXT and a path that is not a figma: marker
 ```
 
 `projects.kit_version` is `text NOT NULL` with no default: callers always store an exact version (`kitVersionSchema`), never `latest` (D4). Old dev rows holding `latest` are not backfilled; the worker rejects them before starting a container.
@@ -225,6 +274,8 @@ Migration `0003` (the only schema change for Phases 7–11):
 Migration `0004_dev_slot.sql` (D26): enum `dev_slot_status` (`pending` | `dev` | `built`) and nullable `project_state.dev_slot` and `project_state.dev_slot_at` (`timestamptz`). Null until a dev session is first requested.
 
 Migration `0005_user_provider_keys.sql` (BYOK): table `user_provider_keys` (`id` uuid, `user_id` text FK `user.id` `ON DELETE CASCADE`, `provider` text, `ciphertext`, `iv`, `auth_tag` (base64 text), `key_version` integer, `last4` text, `created_at`, `updated_at`), unique on `(user_id, provider)` (`user_provider_keys_user_id_provider_uq`). Deleting a user deletes their keys.
+
+Migration `0006_figma_import.sql` (D29): `run_kind` gains `figma_import`; enum `asset_source` (`upload` | `figma`) and `assets.source` `NOT NULL DEFAULT 'upload'`, with a partial unique index `assets_figma_project_id_hash_uq` on `(project_id, hash) WHERE source = 'figma'`; tables `figma_imports` and `figma_cache` (columns in "Figma import (D29)").
 
 IDs are `uuid` with `defaultRandom()` for platform tables; Better Auth tables use `text` ids. Every project table has `project_id`.
 Migrations: `packages/db/drizzle/` (drizzle-kit). `node packages/db/dist/migrate.js` applies them using `DATABASE_URL`.
@@ -336,6 +387,7 @@ The `provider-smoke` job in `ci.yml` runs `apps/worker/dist/smoke/provider-smoke
 ## Filesystem and container conventions
 
 - Workspace of a project: `${WORKSPACES_DIR}/<slug>/` (a Vite + React + TS + Tailwind site).
+- Figma assets (D29e) have no raw file: `assets.path` is the `figma:<fileKey>/<ref>` marker, and raw-reading code refuses `source = 'figma'`.
 - Uploaded assets (D20): web writes the raw upload to `${ASSETS_DIR}/raw/<projectId>/<hash>.<ext>` (`assets.path` stores `raw/<projectId>/<hash>.<ext>`) and enqueues `asset-process`. Raw files are never served. It also creates `${ASSETS_DIR}/processed/<projectId>/`, because the worker's mount is read-only.
 - Asset routes: `POST /api/projects/:id/assets` (member, multipart `file` fields) returns 201 `{ assets: [{ id, hash, mime, size, filename, status }] }` with `status: 'pending'`. `GET /api/projects/:id/assets` (member) returns `{ assets: [{ id, filename, mime, size, status }] }` with only `ready` assets, oldest first. The brief UI polls it until its uploads are processed.
 - Processing: the worker never writes through its own read-only `ASSETS_DIR` mount. The `process` container gets the raw file bound read-only, and its only writable mount is `${ASSETS_HOST_DIR}/processed/<projectId>/`, where it writes `<sha256>.<ext>`; the job fails the asset if that folder is missing. The worker then reads that file read-only, recomputes the sha256 and sniffs the type. On a hash mismatch or a type that is not an allowed image type it sets `failed`, otherwise `ready` with `processed_hash` and `processed_mime`.
@@ -421,6 +473,22 @@ Each signed-in user may save one API key per provider in `AI_PROVIDERS` (`anthro
 - `PUT` order: rate limit (5 per minute per user, in the web process's memory, `apps/web/src/lib/rate-limit.ts`; 429 `rate_limited`), then one free provider call with a 10 s timeout whose body is never read (Anthropic `GET /v1/models?limit=1`, OpenAI `GET /v1/models`): 2xx saves, 401/403 is 422 `key_invalid` plus a `provider_key.validation_failed` audit row, anything else is 502 `key_check_unavailable` and saves nothing.
 - Storage: AES-256-GCM with `PROVIDER_KEY_SECRET` and a random 96-bit IV; the additional authenticated data binds the row to its `user_id`, `provider` and `key_version`, so a row copied to another user or provider does not decrypt. Only web encrypts and only the worker decrypts.
 - Rotation (not built yet): add the new secret as version 2 of the key ring, re-encrypt rows lazily or in a one-off job, then drop version 1. `key_version` on each row says which secret it needs.
+
+## Figma import (D29)
+
+A member imports one Figma design frame; the worker fetches it with that member's own Figma token, maps its sections onto the catalogue and inserts an ordinary `proposed` page spec (docs/architecture.md, D29). This section pins the shared contract; the worker fetch (P14.2), the mapping run (P14.3) and the routes and UI (P14.4) document their own behaviour.
+
+- **URL (`parseFigmaUrl`).** Only `https://www.figma.com/` or `https://figma.com/`, then `/design/<fileKey>/<name>`, `/file/<fileKey>/<name>` or `/design/<fileKey>/branch/<branchKey>/<name>`, with exactly one `node-id` query parameter `<int>-<int>` or `<int>:<int>` (URL-decoded, so `1%3A2` works), returned as `a:b`. Keys are `[A-Za-z0-9]{10,128}`. Refused (null): any other host (`figma.com.evil.com`, `evil.com/figma.com`, `api.figma.com`), `http:`, a port (even `:443`), userinfo, a backslash, whitespace or control characters, `board`/`slides`/`make`/`proto`/`deck` and every other path, a missing or malformed `node-id`, more than 2048 characters. A branch URL is read through the branch key (`figmaApiFileKey`). Nothing user-supplied ever chooses a host.
+- **API.** Every Figma call goes to `FIGMA_API_BASE` (`https://api.figma.com`) with the token in `X-Figma-Token` only. Render and image-fill URLs are downloaded only when `https:` and the host is exactly one of `FIGMA_DOWNLOAD_HOSTS` (`figma-alpha-api.s3.us-west-2.amazonaws.com`, `s3-alpha-sig.figma.com`; confirmed by the live smoke and recorded fixtures), without the token and without following redirects.
+- **Limits (`FIGMA_LIMITS`).** 30 s per request, 180 s per import, a 20 MB JSON body, 30 images of at most 20 MB each, 8 top-level sections, a 429 waits `Retry-After` up to 60 s at most 3 times, a token export of at most 65 536 JSON characters. Node trees: depth ≤ 64 and ≤ 20 000 nodes (`FIGMA_NODE_LIMITS`), checked iteratively before Zod parses the tree.
+- **Answers.** Every Figma JSON answer is parsed with its schema (listed under `@page-flow/shared`). Unknown keys are accepted and dropped; the fields used are typed and capped (names ≤ 1024, text ≤ 50 000, colour channels 0..1, record and array sizes bounded).
+- **`FigmaDesign` (`figmaDesignSchema`, strict).** `{ fileKey; nodeId /* 'a:b' */; version; frame: { name ≤200; width; height }; sections: FigmaSection[] /* 1-8 */; colors: { name? ≤200; hex: #rrggbb; source: 'variable' | 'style' | 'fill' }[] /* ≤64 */; textStyles: { name? ≤200; fontFamily 1-100; fontSize > 0; fontWeight > 0; lineHeightPx? > 0 }[] /* ≤32 */; images: { ref 1-128; nodeId; sectionIndex: int | null; role: 'render' | 'fill' }[] /* ≤30 */ }`. `FigmaSection = { index 0-7; nodeId; name ≤200; box: { x; y; width ≥0; height ≥0 }; texts: { nodeId; name ≤200; characters ≤5000; fontSize?; fontWeight? }[] /* ≤200 */; imageRefs: string[] /* ≤30 */; childCount }`.
+- **`FigmaMapping` (`figmaMappingSchema`, strict).** `{ sections: { index 0-7 /* unique */; nodeId; name ≤200; target: { kind: 'kit'; component: 1-100 } | { kind: 'custom' } }[] /* 1-8 */ }`.
+- **Run.** Kind `figma_import`; `runs.input` is `FigmaImportRunInput` (`{ url; tokens? }`, strict, `tokens` in `themeTokensSchema` shape), always re-parsed. Run event `figma_section_mapped { index; target }` where `target` is the component name or `'custom'`; no Figma text or names enter run events. Run route and worker: P14.3, P14.4.
+- **Token.** Stored as a provider key with `provider = 'figma'` (`FIGMA_TOKEN_PROVIDER`) in `user_provider_keys`, through `setProviderKey` / `getProviderKeyInfo` / `deleteProviderKey` / `readEncryptedProviderKey` and the same AES-256-GCM crypto and AAD binding (`encryptProviderKey` with provider `figma`). `providerApiKeySchema` accepts a personal access token (`figd_…`). `figma` is not in `AI_PROVIDERS`, so no model can resolve it. Routes `GET`/`PUT`/`DELETE /api/me/figma-token`: P14.4.
+- **`figma_imports`.** `id` uuid; `project_id` (cascade); `run_id` → `runs` (set null); `page_spec_id` → `page_specs` (set null, unique: one import per spec); `file_key`, `node_id`, `version` text; `mapping` jsonb (`FigmaMapping`, re-parsed on read); `render_asset_id` → `assets` (set null); `custom_run_id` → `runs` (set null; the D29g follow-up edit run); `created_by` → `user` (set null); `created_at`.
+- **`figma_cache`.** Primary key `(project_id, file_key, version, node_id, kind)`; `node_id` is `''` for file-level answers; `kind` in `FIGMA_CACHE_KINDS` (check constraint); `body` jsonb (an answer already validated by its schema, re-parsed on read); `created_at`. Cascades with the project. Scoping: a project only ever reads its own rows, and a new file version is a miss. Re-check rule: every import first reads the file's current `version` with the run creator's own token (`GET /v1/files/:key?depth=1`), so access is re-checked on every import and a stale version is never used; only then is the cache read. `pruneFigmaCache` deletes rows older than 30 days (wired into `prune` by P14.2).
+- **Assets.** `assets.source` is `upload` (default) or `figma`. A `figma` row is inserted `ready` by `insertFigmaAsset` with `hash` = sha256 of the downloaded bytes, `processed_hash` / `processed_mime` from the intake `process` command, and `path` = the marker `figma:<fileKey>/<imageRef | 'render'>` (`figmaAssetPath`), because no raw file is kept. The colon means the marker can never resolve as a relative path under `raw/`; any code that reads raw bytes must refuse `source = 'figma'` rows. One `figma` row per `(project_id, hash)`; a re-import returns the existing row. Served bytes and manifest entries work exactly as for uploads (processed hash, D20, D24).
 
 ## Retry on another model (P6.7, D23)
 
