@@ -17,11 +17,16 @@ import {
   projectMembers,
   projectState,
   projects,
-  putFigmaCache,
   runs,
   user,
 } from '@page-flow/db';
-import { figmaAssetPath, JOBS, type FigmaMapping, type PageSpec } from '@page-flow/shared';
+import {
+  figmaAssetPath,
+  JOBS,
+  type FigmaCustomSections,
+  type FigmaMapping,
+  type PageSpec,
+} from '@page-flow/shared';
 import { env } from '../env.js';
 import { handleRun, type Ctx } from '../jobs/run.js';
 import {
@@ -77,40 +82,32 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
     })),
   });
 
-  /** The cached `nodes` answer of the imported frame, as the fetch stores it (D29d). */
-  const nodesBody = {
-    name: 'File',
-    version: 'v1',
-    nodes: {
-      '1:2': {
-        document: {
-          id: '1:2',
-          name: 'Frame',
-          type: 'FRAME',
-          children: [
-            { id: '1:10', name: 'Hero', type: 'FRAME', children: [] },
-            {
-              id: '1:11',
-              name: 'Gallery',
-              type: 'FRAME',
-              absoluteBoundingBox: { x: 0, y: 600, width: 1440.4, height: 812 },
-              fills: [{ type: 'IMAGE', imageRef: 'imgGallery' }],
-              children: [
-                { id: '2:1', name: 'Title', type: 'TEXT', characters: `Our work ${SECRET}` },
-                { id: '2:2', name: 'Hidden', type: 'TEXT', characters: 'nope', visible: false },
-              ],
-            },
-            {
-              id: '1:12',
-              name: 'Map',
-              type: 'FRAME',
-              absoluteBoundingBox: { x: 0, y: 1400, width: 1440, height: 400 },
-              children: [{ id: '2:3', name: 'Addr', type: 'TEXT', characters: 'Forge Lane 1' }],
-            },
-          ],
+  /** The custom sections as the import run stores them (figma_imports.custom_sections). */
+  const customSections = (targets: (string | null)[], imagePath: string): FigmaCustomSections => {
+    const data: Record<
+      number,
+      { width: number; height: number; texts: string[]; images: string[] }
+    > = {
+      0: { width: 1440, height: 500, texts: ['Welcome'], images: [] },
+      1: { width: 1440, height: 812, texts: [`Our work ${SECRET}`], images: [imagePath] },
+      2: { width: 1440, height: 400, texts: ['Forge Lane 1'], images: [] },
+    };
+    let position = -1;
+    let last: string | null = null;
+    return targets.flatMap((t, index) => {
+      if (t) {
+        position++;
+        last = t;
+        return [];
+      }
+      return [
+        {
+          index,
+          insertAfter: last === null ? null : { position, component: last },
+          ...data[index]!,
         },
-      },
-    },
+      ];
+    });
   };
 
   async function setup(targets: (string | null)[] | null) {
@@ -141,11 +138,6 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
         path: figmaAssetPath(FILE_KEY, 'imgGallery'),
       });
       imagePath = `/assets/${asset.processedHash}.webp`;
-      await putFigmaCache(
-        db,
-        { projectId, fileKey: FILE_KEY, version: 'v1', nodeId: '1:2', kind: 'nodes' },
-        nodesBody,
-      );
       ({ id: importId } = await insertFigmaImport(db, {
         projectId,
         runId: null,
@@ -154,6 +146,7 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
         nodeId: '1:2',
         version: 'v1',
         mapping: mapping(targets),
+        customSections: customSections(targets, imagePath),
         renderAssetId: null,
         createdBy: importerId,
       }));
@@ -181,13 +174,17 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
     for (const id of [memberId, importerId])
       await db.insert(user).values({ id, name: 'U', email: `${id}@example.com` });
   });
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    send.mockReset();
+  });
   afterAll(async () => {
     await pool.end();
     await rm(base, { recursive: true, force: true });
   });
 
   it('queues one edit run for the custom sections after the generate run finished', async () => {
+    // No figma_cache row exists: the follow-up reads only the import's own custom_sections.
     const { projectId, runId, importId, imagePath } = await setup(['Hero', null, null]);
 
     await handleRun(ctx, { runId }, new AbortController().signal);
@@ -242,6 +239,22 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
     // Figma names never become file names or identifiers.
     expect(msg.content).not.toContain('</script>');
     expect(JSON.stringify(log.info.mock.calls)).not.toContain(SECRET);
+  });
+
+  it('starts no follow-up when the generate run fails after writing its version', async () => {
+    const { projectId, runId } = await setup(['Hero', null, null]);
+    send.mockImplementation(async (job: string) => {
+      if (job === JOBS.previewBuild) throw new Error('queue down');
+      return null;
+    });
+
+    await handleRun(ctx, { runId }, new AbortController().signal);
+
+    const all = await runsOf(projectId);
+    expect(all.map((r) => [r.kind, r.status])).toEqual([['generate', 'failed']]);
+    expect(send).not.toHaveBeenCalledWith(JOBS.run, expect.anything());
+    const [imp] = await db.select().from(figmaImports).where(eq(figmaImports.projectId, projectId));
+    expect(imp!.customRunId).toBeNull();
   });
 
   it('queues nothing for a spec without an import or without custom sections', async () => {

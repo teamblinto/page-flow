@@ -2,11 +2,13 @@
 // checked to belong to that project, because the foreign keys alone accept any project's row.
 import {
   FIGMA_ASSET_PATH_RE,
+  figmaCustomSectionsSchema,
   figmaDesignSchema,
   figmaMappingSchema,
   PROCESSED_IMAGE_EXT,
   SHA256_HEX_RE,
   type FigmaCacheKind,
+  type FigmaCustomSections,
   type FigmaMapping,
 } from '@page-flow/shared';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
@@ -24,6 +26,8 @@ export type FigmaImportRow = {
   nodeId: string;
   version: string;
   mapping: FigmaMapping;
+  /** D29g: the custom sections' data for the follow-up edit run (re-parsed). */
+  customSections: FigmaCustomSections;
   renderAssetId: string | null;
   customRunId: string | null;
   createdBy: string | null;
@@ -41,8 +45,9 @@ async function assertRunInProject(tx: Tx | Db, projectId: string, runId: string)
 }
 
 /**
- * Inserts the `figma_imports` row for a finished mapping. Re-parses `mapping` (it comes from a model), and throws,
- * writing nothing, when the spec, run or render asset is not in `projectId`.
+ * Inserts the `figma_imports` row for a finished mapping. Re-parses `mapping` (it comes from a model) and
+ * `customSections`, and throws, writing nothing, when the custom sections are not exactly the mapping's custom ones
+ * or the spec, run or render asset is not in `projectId`.
  */
 export async function insertFigmaImport(
   db: Db,
@@ -54,11 +59,21 @@ export async function insertFigmaImport(
     nodeId: string;
     version: string;
     mapping: FigmaMapping;
+    customSections: FigmaCustomSections;
     renderAssetId: string | null;
     createdBy: string | null;
   },
 ): Promise<{ id: string }> {
   const mapping = figmaMappingSchema.parse(input.mapping);
+  const customSections = figmaCustomSectionsSchema.parse(input.customSections);
+  const customIndexes = mapping.sections
+    .filter((s) => s.target.kind === 'custom')
+    .map((s) => s.index);
+  if (
+    customIndexes.length !== customSections.length ||
+    customSections.some((c, i) => c.index !== customIndexes[i])
+  )
+    throw new Error('Figma custom sections do not match the mapping');
   const fileKey = fileKeySchema.parse(input.fileKey);
   const { projectId, runId, pageSpecId, renderAssetId } = input;
   return db.transaction(async (tx) => {
@@ -87,6 +102,7 @@ export async function insertFigmaImport(
         nodeId: input.nodeId,
         version: input.version,
         mapping,
+        customSections,
         renderAssetId,
         createdBy: input.createdBy,
       })
@@ -98,6 +114,7 @@ export async function insertFigmaImport(
 const toImport = (r: typeof figmaImports.$inferSelect): FigmaImportRow => ({
   ...r,
   mapping: figmaMappingSchema.parse(r.mapping),
+  customSections: figmaCustomSectionsSchema.parse(r.customSections),
 });
 
 /** The project's newest import, or null. */

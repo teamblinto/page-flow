@@ -141,6 +141,7 @@ export async function handleRun(
       await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
       await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
       await finish('succeeded');
+      // Only here: if anything above throws, the run is marked failed and must start no D29g follow-up.
       generatedSpecId = version.specId;
       return;
     }

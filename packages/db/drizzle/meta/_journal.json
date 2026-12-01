@@ -50,6 +50,13 @@
       "when": 1796097257928,
       "tag": "0006_figma_import",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796100006820,
+      "tag": "0007_figma_custom_sections",
+      "breakpoints": true
     }
   ]
 }

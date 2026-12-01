@@ -8,6 +8,7 @@ import {
   FIGMA_NODE_LIMITS,
   FIGMA_TOKEN_PROVIDER,
   figmaApiFileKey,
+  figmaCustomSectionsSchema,
   figmaDesignSchema,
   figmaFileVersionSchema,
   figmaImageFillsResponseSchema,
@@ -401,6 +402,47 @@ describe('figmaMappingSchema', () => {
     expect(with_([{ ...s, target: { kind: 'custom', component: 'Hero' } }])).toBe(false);
     expect(with_([{ ...s, target: { kind: 'other' } }])).toBe(false);
     expect(with_([{ ...s, name: 'x'.repeat(201) }])).toBe(false);
+  });
+});
+
+describe('figmaCustomSectionsSchema', () => {
+  const img = `/assets/${'a'.repeat(64)}.webp`;
+  const entry = {
+    index: 2,
+    insertAfter: { position: 0, component: 'Hero' },
+    width: 1440,
+    height: 600,
+    texts: ['Find the forge'],
+    images: [img],
+  };
+
+  it('accepts custom sections, a leading one and none', () => {
+    expect(figmaCustomSectionsSchema.parse([entry])).toEqual([entry]);
+    expect(figmaCustomSectionsSchema.parse([{ ...entry, insertAfter: null }])).toHaveLength(1);
+    expect(figmaCustomSectionsSchema.parse([])).toEqual([]);
+  });
+
+  it('is strict, bounded and takes only /assets/<sha256>.<ext> image paths', () => {
+    const ok = (v: unknown) => figmaCustomSectionsSchema.safeParse(v).success;
+    expect(ok([{ ...entry, file: 'src/x.tsx' }])).toBe(false);
+    expect(ok([entry, entry])).toBe(false); // duplicate index
+    expect(ok(Array.from({ length: 9 }, (_, i) => ({ ...entry, index: i })))).toBe(false);
+    expect(ok([{ ...entry, index: 8 }])).toBe(false);
+    expect(ok([{ ...entry, width: 1.5 }])).toBe(false);
+    expect(ok([{ ...entry, texts: Array(201).fill('x') }])).toBe(false);
+    expect(ok([{ ...entry, texts: ['x'.repeat(5_001)] }])).toBe(false);
+    expect(ok([{ ...entry, insertAfter: { position: 0, component: '' } }])).toBe(false);
+    for (const bad of [
+      `/assets/${'a'.repeat(64)}.svg`,
+      `/assets/${'A'.repeat(64)}.png`,
+      `/assets/${'a'.repeat(63)}.png`,
+      `https://evil.example/assets/${'a'.repeat(64)}.png`,
+      `${img} ${img}`,
+      `${img}?x=1`,
+      'figma:AbCdEfGhIj/render',
+      '../../etc/passwd',
+    ])
+      expect(ok([{ ...entry, images: [bad] }])).toBe(false);
   });
 });
 
