@@ -26,10 +26,10 @@ export async function runGenerate(opts: {
   run: typeof runs.$inferSelect;
   kitVersion: string;
   templateDir: string;
-}): Promise<{ id: string; number: number }> {
+}): Promise<{ id: string; number: number; specId: string }> {
   const { ctx, run, kitVersion } = opts;
   const [row] = await ctx.db
-    .select({ plan: pageSpecs.plan })
+    .select({ id: pageSpecs.id, plan: pageSpecs.plan })
     .from(pageSpecs)
     .where(and(eq(pageSpecs.projectId, run.projectId), eq(pageSpecs.status, 'approved')))
     .orderBy(desc(pageSpecs.approvedAt))
@@ -47,7 +47,7 @@ export async function runGenerate(opts: {
     );
   });
   const files = new Map([...(await readTemplate(opts.templateDir, kitVersion)), ...page]);
-  return createVersion(ctx.db, {
+  const version = await createVersion(ctx.db, {
     projectId: run.projectId,
     files,
     source: 'generate',
@@ -56,4 +56,6 @@ export async function runGenerate(opts: {
     // D24: the page carries exactly the uploaded images its sources reference.
     assetsFromSources: true,
   });
+  // The spec is returned so the run can queue the D29g follow-up for an imported one.
+  return { ...version, specId: row.id };
 }

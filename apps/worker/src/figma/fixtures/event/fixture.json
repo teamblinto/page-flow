@@ -1,0 +1,12 @@
+{
+  "url": "https://www.figma.com/design/SynthEventMain99/branch/SynthEventPage03/Synthetic-Event?node-id=5-6",
+  "statuses": {
+    "variables": 404
+  },
+  "downloads": {
+    "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/render-event": "render",
+    "https://s3-alpha-sig.figma.com/img/d000/0000/d000000000000000000000000000000000000001?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "speaker1",
+    "https://s3-alpha-sig.figma.com/img/d000/0000/d000000000000000000000000000000000000002?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "speaker2",
+    "https://s3-alpha-sig.figma.com/img/d000/0000/d000000000000000000000000000000000000003?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "speaker3"
+  }
+}

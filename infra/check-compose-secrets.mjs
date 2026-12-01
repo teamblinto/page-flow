@@ -33,6 +33,9 @@ export const SECRETS = {
   CF_API_TOKEN: { allowed: ['caddy'], required: [] },
   // A BuildKit secret for the worker and lp-runtime images only, never runtime env.
   NPM_TOKEN: { allowed: [], required: [] },
+  // The Figma smoke test's token (P14.5): a CI repository secret only, never in a service. Members' own Figma
+  // tokens live encrypted in the database.
+  FIGMA_SMOKE_TOKEN: { allowed: [], required: [] },
 };
 
 /** Names that look like a secret; each must be in SECRETS. */

@@ -1,20 +1,68 @@
-import { readlink, rm } from 'node:fs/promises';
+import { lstat, readdir, readlink, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { and, eq, gt, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { deployments, projects, runEvents, shareLinks, versions } from '@page-flow/db';
-import { SLUG_REGEX } from '@page-flow/shared';
+import {
+  deployments,
+  projects,
+  pruneFigmaCache,
+  runEvents,
+  shareLinks,
+  versions,
+} from '@page-flow/db';
+import { FIGMA_LIMITS, SLUG_REGEX } from '@page-flow/shared';
 import { env } from '../env.js';
 import type { Ctx } from './run.js';
 
 export const PRUNE_AGE_MS = 30 * 86_400_000;
+/** Twice the import cap: no running import still owns a `.figma/<jobId>/` folder this old. */
+export const FIGMA_JOB_DIR_MAX_AGE_MS = 2 * FIGMA_LIMITS.importTimeoutMs;
 
-/** D17: delete run_events and preview builds older than 30 days (D12 keeps builds a live share link points at). */
+/**
+ * D17: delete run_events and preview builds older than 30 days (D12 keeps builds a live share link points at), and
+ * Figma cache rows of the same age (D29d), and the per-job Figma download folders a crashed worker left behind.
+ */
 export async function handlePrune(ctx: Ctx, now = new Date()): Promise<void> {
   const cutoff = new Date(now.getTime() - PRUNE_AGE_MS);
   const events = await ctx.db.delete(runEvents).where(lt(runEvents.createdAt, cutoff));
+  const figmaCache = await pruneFigmaCache(ctx.db, cutoff);
   const builds = await prunePreviews(ctx, cutoff, now);
-  ctx.log.info({ runEvents: events.rowCount ?? 0, builds }, 'prune finished');
+  const figmaJobDirs = await pruneFigmaJobDirs(env.WORKSPACES_DIR, now.getTime()).catch(
+    (err: unknown) => {
+      ctx.log.error({ name: err instanceof Error ? err.name : typeof err }, 'prune: figma folders');
+      return 0;
+    },
+  );
+  ctx.log.info(
+    { runEvents: events.rowCount ?? 0, figmaCache, builds, figmaJobDirs },
+    'prune finished',
+  );
+}
+
+/**
+ * Removes the entries of `${workspacesDir}/.figma/` (fetch.ts removes its own folder in `finally`, which a crash
+ * skips) whose mtime is older than FIGMA_JOB_DIR_MAX_AGE_MS. Never follows a symlink: a `.figma` that is not a real
+ * directory is left alone, and a symlink entry is removed itself (`rm` lstat's every path, also inside folders).
+ */
+export async function pruneFigmaJobDirs(workspacesDir: string, now: number): Promise<number> {
+  const root = path.join(workspacesDir, '.figma');
+  const rootStat = await lstat(root).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  });
+  if (!rootStat?.isDirectory()) return 0;
+  let removed = 0;
+  for (const name of await readdir(root)) {
+    const entry = path.join(root, name);
+    const st = await lstat(entry).catch(() => null);
+    if (!st || now - st.mtimeMs <= FIGMA_JOB_DIR_MAX_AGE_MS) continue;
+    // `.figma` swapped for a symlink since the listing would put `entry` outside it.
+    const again = await lstat(root).catch(() => null);
+    if (!again?.isDirectory() || again.ino !== rootStat.ino || again.dev !== rootStat.dev) break;
+    await rm(entry, { recursive: st.isDirectory(), force: true });
+    removed++;
+  }
+  return removed;
 }
 
 async function prunePreviews(ctx: Ctx, cutoff: Date, now: Date): Promise<number> {

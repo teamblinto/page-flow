@@ -108,12 +108,22 @@ describe.skipIf(!url)('/api/projects/:id/assets', () => {
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
-  it("lists only the caller's project's ready assets", async () => {
+  it("lists only the caller's project's ready uploads", async () => {
     const base = { size: 1, mime: 'image/png', filename: 'f.png', path: 'raw/x' };
     await db.insert(assets).values([
       { ...base, projectId, hash: 'r', status: 'ready', filename: 'mine.png' },
       { ...base, projectId, hash: 'f', status: 'failed' },
       { ...base, projectId: otherProjectId, hash: 'o', status: 'ready', filename: 'theirs.png' },
+      // D29e: Figma assets are not uploads; the brief UI never lists them.
+      {
+        ...base,
+        projectId,
+        hash: 'g',
+        status: 'ready',
+        source: 'figma',
+        filename: 'figma.png',
+        path: 'figma:AbCdEfGhIj1234/render',
+      },
     ]);
     const res = await list(projectId);
     expect(res.status).toBe(200);

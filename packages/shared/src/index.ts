@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { FIGMA_LIMITS, parseFigmaUrl } from './figma.js';
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
-export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit'] as const;
+export const RUN_KINDS = ['intake', 'plan', 'generate', 'edit', 'figma_import'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
@@ -60,6 +61,12 @@ export const runEventSchema = z.discriminatedUnion('type', [
     provider: z.string().max(64),
     source: z.enum(['user', 'server']),
   }),
+  // D29: which kit component (or 'custom') a Figma section became. No Figma text or names.
+  z.object({
+    type: z.literal('figma_section_mapped'),
+    index: z.number().int().min(0),
+    target: z.string().min(1).max(100),
+  }),
   z.object({ type: z.literal('error'), message: z.string() }),
   z.object({ type: z.literal('done') }),
 ]);
@@ -95,6 +102,9 @@ export type AssetProcessPayload = z.infer<typeof assetProcessPayloadSchema>;
 
 export const ASSET_STATUSES = ['pending', 'ready', 'failed'] as const;
 export type AssetStatus = (typeof ASSET_STATUSES)[number];
+/** `upload`: raw file under ASSETS_DIR/raw. `figma` (D29e): downloaded and processed by the worker, no raw file kept. */
+export const ASSET_SOURCES = ['upload', 'figma'] as const;
+export type AssetSource = (typeof ASSET_SOURCES)[number];
 
 /** Manifest folder for processed images (D20): `public/assets/<processed_hash>.<ext>`. */
 export const ASSETS_MANIFEST_PREFIX = 'public/assets/';
@@ -223,6 +233,64 @@ export type Catalog = z.infer<typeof catalogSchema>;
 export const themeTokensSchema = z.record(z.string(), z.record(z.string(), z.string()));
 export type ThemeTokens = z.infer<typeof themeTokensSchema>;
 
+/** `runs.input` of a `figma_import` run (D29b). `tokens` is the token-plugin export, pasted in the import form. */
+export const figmaImportRunInputSchema = z.strictObject({
+  url: z
+    .string()
+    .max(2048)
+    .refine((u) => parseFigmaUrl(u) !== null, 'not a Figma design frame URL'),
+  tokens: themeTokensSchema
+    .refine(
+      (t) => JSON.stringify(t).length <= FIGMA_LIMITS.maxTokensJsonChars,
+      `tokens JSON over ${FIGMA_LIMITS.maxTokensJsonChars} chars`,
+    )
+    .optional(),
+});
+export type FigmaImportRunInput = z.infer<typeof figmaImportRunInputSchema>;
+
+/** `/assets/<sha256>.<ext>` and nothing else: the path a page uses for a ready image (D24). */
+const assetPathSchema = z
+  .string()
+  .max(80)
+  .refine((p) => {
+    const [ref, ...more] = assetRefs(p);
+    return (
+      ref !== undefined &&
+      more.length === 0 &&
+      SHA256_HEX_RE.test(ref.hash) &&
+      p === `/assets/${ref.hash}.${ref.ext}`
+    );
+  }, 'not an /assets/<sha256>.<ext> path');
+
+const sectionIndexSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(FIGMA_LIMITS.maxSections - 1);
+
+/**
+ * `figma_imports.custom_sections` (D29g): what the follow-up edit run needs per custom section, written by the
+ * import run from the design it fetched, so the follow-up never depends on the pruned `figma_cache`. Texts are capped
+ * as in `figmaSectionSchema`; component and file names are derived from `index` when the run is queued.
+ */
+export const figmaCustomSectionsSchema = z
+  .array(
+    z.strictObject({
+      index: sectionIndexSchema,
+      /** The kit section it follows: its position among the page's kit sections and its component; null = first. */
+      insertAfter: z
+        .strictObject({ position: sectionIndexSchema, component: z.string().min(1).max(100) })
+        .nullable(),
+      width: z.number().int().nonnegative(),
+      height: z.number().int().nonnegative(),
+      texts: z.array(z.string().max(5_000)).max(200),
+      images: z.array(assetPathSchema).max(FIGMA_LIMITS.maxImages),
+    }),
+  )
+  .max(FIGMA_LIMITS.maxSections)
+  .refine((s) => new Set(s.map((x) => x.index)).size === s.length, 'duplicate section index');
+export type FigmaCustomSections = z.infer<typeof figmaCustomSectionsSchema>;
+
 /** D6 pattern: a new version adds a new literal plus an upgrade function; v1 is never changed. */
 export const PAGE_SPEC_SCHEMA_VERSION = 1;
 
@@ -340,3 +408,4 @@ export function newOpaqueToken(): string {
 }
 
 export * from './provider-keys.js';
+export * from './figma.js';

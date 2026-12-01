@@ -1,9 +1,19 @@
-import { aiModels, assets, messages, runs, type Db } from '@page-flow/db';
-import { intakeRunInputSchema, JOBS, type RunKind } from '@page-flow/shared';
+import { mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { aiModels, assets, getProviderKeyInfo, messages, runs, type Db } from '@page-flow/db';
+import {
+  FIGMA_TOKEN_PROVIDER,
+  figmaImportRunInputSchema,
+  intakeRunInputSchema,
+  JOBS,
+  parseFigmaUrl,
+  type RunKind,
+} from '@page-flow/shared';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { HttpError, isUniqueViolation } from './api';
 import { getDb } from './db';
+import { env } from './env';
 import { enqueue } from './queue';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
@@ -53,6 +63,12 @@ export async function insertRun(
 export const runBody = z.discriminatedUnion('kind', [
   // Intake fields are re-checked with intakeRunInputSchema (its refine cannot be extended).
   z.strictObject({ kind: z.literal('intake'), ...intakeRunInputSchema.shape }),
+  // D29: `url` is checked in startRun so a bad one answers invalid_figma_url, not invalid_request.
+  z.strictObject({
+    kind: z.literal('figma_import'),
+    url: z.string(),
+    tokens: figmaImportRunInputSchema.shape.tokens,
+  }),
   z.object({
     kind: z.enum(['plan', 'generate']),
     message: z.string().trim().min(1).max(10_000).optional(),
@@ -134,12 +150,32 @@ export async function startRun({
         .select({ id: assets.id })
         .from(assets)
         .where(
-          and(eq(assets.projectId, projectId), eq(assets.status, 'ready'), inArray(assets.id, ids)),
+          and(
+            eq(assets.projectId, projectId),
+            eq(assets.status, 'ready'),
+            // Figma assets (D29e) have no raw file to parse.
+            eq(assets.source, 'upload'),
+            inArray(assets.id, ids),
+          ),
         );
       // One code for foreign and not-ready assets, so another project's ids are not confirmed.
       if (ready.length !== ids.length) throw new HttpError(400, 'invalid_assets');
     }
     input = intake;
+  }
+  if (body.kind === 'figma_import') {
+    // Refused before anything is stored or queued: no user-supplied host is ever fetched (D29b).
+    if (parseFigmaUrl(body.url) === null) throw new HttpError(400, 'invalid_figma_url');
+    const { kind: _, ...fields } = body;
+    input = figmaImportRunInputSchema.parse(fields);
+    // The worker uses the run creator's own token, so a run without one could only fail.
+    if (!(await getProviderKeyInfo(db, user.id, FIGMA_TOKEN_PROVIDER)))
+      throw new HttpError(409, 'figma_not_connected');
+    // The worker's ASSETS_DIR is read-only (D5), so web creates the folder the intake container writes the
+    // processed Figma images into, as the upload route does.
+    await mkdir(path.join(/*turbopackIgnore: true*/ env().ASSETS_DIR, 'processed', projectId), {
+      recursive: true,
+    });
   }
   const retry =
     body.kind === 'edit' && body.retryOfRunId && body.aiModelId

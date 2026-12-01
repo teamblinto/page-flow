@@ -1,0 +1,1404 @@
+{
+  "name": "Synthetic Event",
+  "lastModified": "2026-11-30T12:00:00Z",
+  "thumbnailUrl": "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/thumb-synthetic",
+  "version": "4711000000000000003",
+  "role": "editor",
+  "editorType": "figma",
+  "linkAccess": "view",
+  "nodes": {
+    "5:6": {
+      "document": {
+        "id": "5:6",
+        "name": "Event / DevConf 2027",
+        "type": "FRAME",
+        "blendMode": "PASS_THROUGH",
+        "clipsContent": true,
+        "absoluteBoundingBox": {
+          "x": -2000,
+          "y": 500,
+          "width": 1440,
+          "height": 3400
+        },
+        "fills": [
+          {
+            "blendMode": "NORMAL",
+            "type": "SOLID",
+            "color": {
+              "r": 0.0588,
+              "g": 0.0902,
+              "b": 0.1647,
+              "a": 1
+            }
+          }
+        ],
+        "strokes": [],
+        "effects": [],
+        "children": [
+          {
+            "id": "5:106",
+            "name": "Hero",
+            "type": "FRAME",
+            "blendMode": "PASS_THROUGH",
+            "clipsContent": true,
+            "absoluteBoundingBox": {
+              "x": -2000,
+              "y": 500,
+              "width": 1440,
+              "height": 760
+            },
+            "fills": [
+              {
+                "blendMode": "NORMAL",
+                "type": "SOLID",
+                "color": {
+                  "r": 0.0588,
+                  "g": 0.0902,
+                  "b": 0.1647,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "effects": [],
+            "children": [
+              {
+                "id": "5:101",
+                "name": "Kicker",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 660,
+                  "width": 600,
+                  "height": 28
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.2196,
+                      "g": 0.7412,
+                      "b": 0.9725,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "June 12-14, 2027 · Porto",
+                "style": {
+                  "fontFamily": "Inter",
+                  "fontPostScriptName": null,
+                  "fontWeight": 600,
+                  "fontSize": 18,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 25.2
+                },
+                "effects": [],
+                "strokes": [],
+                "styles": {
+                  "text": "20:3"
+                }
+              },
+              {
+                "id": "5:102",
+                "name": "Title",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 700,
+                  "width": 900,
+                  "height": 120
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.9725,
+                      "g": 0.9804,
+                      "b": 0.9882,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "DevConf 2027",
+                "style": {
+                  "fontFamily": "Space Grotesk",
+                  "fontPostScriptName": null,
+                  "fontWeight": 800,
+                  "fontSize": 96,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 134.4
+                },
+                "effects": [],
+                "strokes": [],
+                "styles": {
+                  "text": "20:2"
+                }
+              },
+              {
+                "id": "5:103",
+                "name": "</script><script>alert(1)</script>",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 840,
+                  "width": 700,
+                  "height": 32
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.7961,
+                      "g": 0.8353,
+                      "b": 0.8824,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "Three days of talks and workshops.",
+                "style": {
+                  "fontFamily": "Inter",
+                  "fontPostScriptName": null,
+                  "fontWeight": 400,
+                  "fontSize": 22,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 30.8
+                },
+                "effects": [],
+                "strokes": []
+              },
+              {
+                "id": "5:105",
+                "name": "CTA",
+                "type": "FRAME",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 920,
+                  "width": 240,
+                  "height": 56
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.2196,
+                      "g": 0.7412,
+                      "b": 0.9725,
+                      "a": 1
+                    }
+                  }
+                ],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:104",
+                    "name": "Label",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1840,
+                      "y": 936,
+                      "width": 160,
+                      "height": 24
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Get tickets",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 16,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 22.4
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ],
+                "styles": {
+                  "fill": "20:1"
+                }
+              }
+            ]
+          },
+          {
+            "id": "5:136",
+            "name": "Speakers",
+            "type": "FRAME",
+            "blendMode": "PASS_THROUGH",
+            "clipsContent": true,
+            "absoluteBoundingBox": {
+              "x": -2000,
+              "y": 2160,
+              "width": 1440,
+              "height": 700
+            },
+            "fills": [
+              {
+                "blendMode": "NORMAL",
+                "type": "SOLID",
+                "color": {
+                  "r": 1.0,
+                  "g": 1.0,
+                  "b": 1.0,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "effects": [],
+            "children": [
+              {
+                "id": "5:126",
+                "name": "Title",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 2240,
+                  "width": 600,
+                  "height": 56
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.0588,
+                      "g": 0.0902,
+                      "b": 0.1647,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "Speakers",
+                "style": {
+                  "fontFamily": "Space Grotesk",
+                  "fontPostScriptName": null,
+                  "fontWeight": 800,
+                  "fontSize": 40,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 56.0
+                },
+                "effects": [],
+                "strokes": [],
+                "styles": {
+                  "text": "20:2"
+                }
+              },
+              {
+                "id": "5:129",
+                "name": "Speaker 1",
+                "type": "FRAME",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 2360,
+                  "width": 380,
+                  "height": 440
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.9451,
+                      "g": 0.9608,
+                      "b": 0.9765,
+                      "a": 1
+                    }
+                  }
+                ],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:127",
+                    "name": "Photo",
+                    "type": "RECTANGLE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1880,
+                      "y": 2360,
+                      "width": 380,
+                      "height": 300
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "IMAGE",
+                        "scaleMode": "FILL",
+                        "imageRef": "d000000000000000000000000000000000000001"
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:128",
+                    "name": "Name",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1860,
+                      "y": 2680,
+                      "width": 340,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Ana Ferreira",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 20,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 28.0
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              },
+              {
+                "id": "5:132",
+                "name": "Speaker 2",
+                "type": "FRAME",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1460,
+                  "y": 2360,
+                  "width": 380,
+                  "height": 440
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.9451,
+                      "g": 0.9608,
+                      "b": 0.9765,
+                      "a": 1
+                    }
+                  }
+                ],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:130",
+                    "name": "Photo",
+                    "type": "RECTANGLE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1460,
+                      "y": 2360,
+                      "width": 380,
+                      "height": 300
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "IMAGE",
+                        "scaleMode": "FILL",
+                        "imageRef": "d000000000000000000000000000000000000002"
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:131",
+                    "name": "Name",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1440,
+                      "y": 2680,
+                      "width": 340,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Tomás Reis",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 20,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 28.0
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              },
+              {
+                "id": "5:135",
+                "name": "Speaker 3",
+                "type": "FRAME",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1040,
+                  "y": 2360,
+                  "width": 380,
+                  "height": 440
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.9451,
+                      "g": 0.9608,
+                      "b": 0.9765,
+                      "a": 1
+                    }
+                  }
+                ],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:133",
+                    "name": "Photo",
+                    "type": "RECTANGLE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1040,
+                      "y": 2360,
+                      "width": 380,
+                      "height": 300
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "IMAGE",
+                        "scaleMode": "FILL",
+                        "imageRef": "d000000000000000000000000000000000000003"
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:134",
+                    "name": "Name",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1020,
+                      "y": 2680,
+                      "width": 340,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Lea Novak",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 20,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 28.0
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "5:125",
+            "name": "Schedule timeline",
+            "type": "FRAME",
+            "blendMode": "PASS_THROUGH",
+            "clipsContent": true,
+            "absoluteBoundingBox": {
+              "x": -2000,
+              "y": 1260,
+              "width": 1440,
+              "height": 900
+            },
+            "fills": [
+              {
+                "blendMode": "NORMAL",
+                "type": "SOLID",
+                "color": {
+                  "r": 0.9725,
+                  "g": 0.9804,
+                  "b": 0.9882,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "effects": [],
+            "children": [
+              {
+                "id": "5:107",
+                "name": "Title",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 1340,
+                  "width": 600,
+                  "height": 56
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.0588,
+                      "g": 0.0902,
+                      "b": 0.1647,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "Schedule",
+                "style": {
+                  "fontFamily": "Space Grotesk",
+                  "fontPostScriptName": null,
+                  "fontWeight": 800,
+                  "fontSize": 40,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 56.0
+                },
+                "effects": [],
+                "strokes": [],
+                "styles": {
+                  "text": "20:2"
+                }
+              },
+              {
+                "id": "5:108",
+                "name": "Rail",
+                "type": "LINE",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1789,
+                  "y": 1420,
+                  "width": 2,
+                  "height": 640
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.7961,
+                      "g": 0.8353,
+                      "b": 0.8824,
+                      "a": 1
+                    }
+                  }
+                ],
+                "strokes": [],
+                "effects": []
+              },
+              {
+                "id": "5:112",
+                "name": "Slot 1",
+                "type": "GROUP",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1800,
+                  "y": 1420,
+                  "width": 1000,
+                  "height": 120
+                },
+                "fills": [],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:109",
+                    "name": "Dot",
+                    "type": "ELLIPSE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1800,
+                      "y": 1428,
+                      "width": 24,
+                      "height": 24
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2196,
+                          "g": 0.7412,
+                          "b": 0.9725,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:110",
+                    "name": "Time",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1740,
+                      "y": 1420,
+                      "width": 160,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "09:00",
+                    "style": {
+                      "fontFamily": "Space Grotesk",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  },
+                  {
+                    "id": "5:111",
+                    "name": "Talk",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1540,
+                      "y": 1420,
+                      "width": 700,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2,
+                          "g": 0.2549,
+                          "b": 0.3333,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Opening keynote",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 400,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              },
+              {
+                "id": "5:116",
+                "name": "Slot 2",
+                "type": "GROUP",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1800,
+                  "y": 1560,
+                  "width": 1000,
+                  "height": 120
+                },
+                "fills": [],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:113",
+                    "name": "Dot",
+                    "type": "ELLIPSE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1800,
+                      "y": 1568,
+                      "width": 24,
+                      "height": 24
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2196,
+                          "g": 0.7412,
+                          "b": 0.9725,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:114",
+                    "name": "Time",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1740,
+                      "y": 1560,
+                      "width": 160,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "10:30",
+                    "style": {
+                      "fontFamily": "Space Grotesk",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  },
+                  {
+                    "id": "5:115",
+                    "name": "Talk",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1540,
+                      "y": 1560,
+                      "width": 700,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2,
+                          "g": 0.2549,
+                          "b": 0.3333,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Typed APIs at scale",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 400,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              },
+              {
+                "id": "5:120",
+                "name": "Slot 3",
+                "type": "GROUP",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1800,
+                  "y": 1700,
+                  "width": 1000,
+                  "height": 120
+                },
+                "fills": [],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:117",
+                    "name": "Dot",
+                    "type": "ELLIPSE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1800,
+                      "y": 1708,
+                      "width": 24,
+                      "height": 24
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2196,
+                          "g": 0.7412,
+                          "b": 0.9725,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:118",
+                    "name": "Time",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1740,
+                      "y": 1700,
+                      "width": 160,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "13:00",
+                    "style": {
+                      "fontFamily": "Space Grotesk",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  },
+                  {
+                    "id": "5:119",
+                    "name": "Talk",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1540,
+                      "y": 1700,
+                      "width": 700,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2,
+                          "g": 0.2549,
+                          "b": 0.3333,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Workshops",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 400,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              },
+              {
+                "id": "5:124",
+                "name": "Slot 4",
+                "type": "GROUP",
+                "blendMode": "PASS_THROUGH",
+                "clipsContent": true,
+                "absoluteBoundingBox": {
+                  "x": -1800,
+                  "y": 1840,
+                  "width": 1000,
+                  "height": 120
+                },
+                "fills": [],
+                "strokes": [],
+                "effects": [],
+                "children": [
+                  {
+                    "id": "5:121",
+                    "name": "Dot",
+                    "type": "ELLIPSE",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1800,
+                      "y": 1848,
+                      "width": 24,
+                      "height": 24
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2196,
+                          "g": 0.7412,
+                          "b": 0.9725,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "strokes": [],
+                    "effects": []
+                  },
+                  {
+                    "id": "5:122",
+                    "name": "Time",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1740,
+                      "y": 1840,
+                      "width": 160,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.0588,
+                          "g": 0.0902,
+                          "b": 0.1647,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "16:00",
+                    "style": {
+                      "fontFamily": "Space Grotesk",
+                      "fontPostScriptName": null,
+                      "fontWeight": 700,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  },
+                  {
+                    "id": "5:123",
+                    "name": "Talk",
+                    "type": "TEXT",
+                    "blendMode": "PASS_THROUGH",
+                    "absoluteBoundingBox": {
+                      "x": -1540,
+                      "y": 1840,
+                      "width": 700,
+                      "height": 28
+                    },
+                    "fills": [
+                      {
+                        "blendMode": "NORMAL",
+                        "type": "SOLID",
+                        "color": {
+                          "r": 0.2,
+                          "g": 0.2549,
+                          "b": 0.3333,
+                          "a": 1
+                        }
+                      }
+                    ],
+                    "characters": "Lightning talks",
+                    "style": {
+                      "fontFamily": "Inter",
+                      "fontPostScriptName": null,
+                      "fontWeight": 400,
+                      "fontSize": 18,
+                      "textAlignHorizontal": "LEFT",
+                      "letterSpacing": 0,
+                      "lineHeightPx": 25.2
+                    },
+                    "effects": [],
+                    "strokes": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "5:143",
+            "name": "Venue map 3D orbit",
+            "type": "FRAME",
+            "blendMode": "PASS_THROUGH",
+            "clipsContent": true,
+            "absoluteBoundingBox": {
+              "x": -2000,
+              "y": 2860,
+              "width": 1440,
+              "height": 800
+            },
+            "fills": [
+              {
+                "blendMode": "NORMAL",
+                "type": "SOLID",
+                "color": {
+                  "r": 0.0078,
+                  "g": 0.0235,
+                  "b": 0.0902,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "effects": [],
+            "children": [
+              {
+                "id": "5:137",
+                "name": "Orbit 0",
+                "type": "ELLIPSE",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1680,
+                  "y": 2960,
+                  "width": 800,
+                  "height": 600
+                },
+                "fills": [],
+                "strokes": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.2196,
+                      "g": 0.7412,
+                      "b": 0.9725,
+                      "a": 1
+                    }
+                  }
+                ],
+                "effects": []
+              },
+              {
+                "id": "5:138",
+                "name": "Orbit 1",
+                "type": "ELLIPSE",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1640,
+                  "y": 3000,
+                  "width": 720,
+                  "height": 520
+                },
+                "fills": [],
+                "strokes": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.2196,
+                      "g": 0.7412,
+                      "b": 0.9725,
+                      "a": 1
+                    }
+                  }
+                ],
+                "effects": []
+              },
+              {
+                "id": "5:139",
+                "name": "Orbit 2",
+                "type": "ELLIPSE",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1600,
+                  "y": 3040,
+                  "width": 640,
+                  "height": 440
+                },
+                "fills": [],
+                "strokes": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.2196,
+                      "g": 0.7412,
+                      "b": 0.9725,
+                      "a": 1
+                    }
+                  }
+                ],
+                "effects": []
+              },
+              {
+                "id": "5:140",
+                "name": "Orbit 3",
+                "type": "ELLIPSE",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1560,
+                  "y": 3080,
+                  "width": 560,
+                  "height": 360
+                },
+                "fills": [],
+                "strokes": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.2196,
+                      "g": 0.7412,
+                      "b": 0.9725,
+                      "a": 1
+                    }
+                  }
+                ],
+                "effects": []
+              },
+              {
+                "id": "5:141",
+                "name": "Pin",
+                "type": "BOOLEAN_OPERATION",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1300,
+                  "y": 3240,
+                  "width": 40,
+                  "height": 40
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.9569,
+                      "g": 0.2471,
+                      "b": 0.3686,
+                      "a": 1
+                    }
+                  }
+                ],
+                "strokes": [],
+                "effects": []
+              },
+              {
+                "id": "5:142",
+                "name": "Caption",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 3580,
+                  "width": 600,
+                  "height": 28
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.5804,
+                      "g": 0.6392,
+                      "b": 0.7216,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "Alfândega do Porto, hall B",
+                "style": {
+                  "fontFamily": "Inter",
+                  "fontPostScriptName": null,
+                  "fontWeight": 400,
+                  "fontSize": 18,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 25.2
+                },
+                "effects": [],
+                "strokes": []
+              }
+            ]
+          },
+          {
+            "id": "5:145",
+            "name": "Footer",
+            "type": "FRAME",
+            "blendMode": "PASS_THROUGH",
+            "clipsContent": true,
+            "absoluteBoundingBox": {
+              "x": -2000,
+              "y": 3660,
+              "width": 1440,
+              "height": 240
+            },
+            "fills": [
+              {
+                "blendMode": "NORMAL",
+                "type": "SOLID",
+                "color": {
+                  "r": 0.0588,
+                  "g": 0.0902,
+                  "b": 0.1647,
+                  "a": 1
+                }
+              }
+            ],
+            "strokes": [],
+            "effects": [],
+            "children": [
+              {
+                "id": "5:144",
+                "name": "Links",
+                "type": "TEXT",
+                "blendMode": "PASS_THROUGH",
+                "absoluteBoundingBox": {
+                  "x": -1880,
+                  "y": 3760,
+                  "width": 800,
+                  "height": 24
+                },
+                "fills": [
+                  {
+                    "blendMode": "NORMAL",
+                    "type": "SOLID",
+                    "color": {
+                      "r": 0.5804,
+                      "g": 0.6392,
+                      "b": 0.7216,
+                      "a": 1
+                    }
+                  }
+                ],
+                "characters": "Code of conduct · Sponsors · Contact",
+                "style": {
+                  "fontFamily": "Inter",
+                  "fontPostScriptName": null,
+                  "fontWeight": 400,
+                  "fontSize": 14,
+                  "textAlignHorizontal": "LEFT",
+                  "letterSpacing": 0,
+                  "lineHeightPx": 19.6
+                },
+                "effects": [],
+                "strokes": []
+              }
+            ]
+          }
+        ]
+      },
+      "components": {},
+      "componentSets": {},
+      "schemaVersion": 0,
+      "styles": {}
+    }
+  }
+}

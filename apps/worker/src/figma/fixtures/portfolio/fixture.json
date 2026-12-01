@@ -1,0 +1,13 @@
+{
+  "url": "https://figma.com/file/SynthPortfolio02/Synthetic-Portfolio?node-id=3%3A4",
+  "statuses": {},
+  "downloads": {
+    "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/render-portfolio": "render",
+    "https://s3-alpha-sig.figma.com/img/b000/0000/b0000000000000000000000000000000000000a1?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "portrait",
+    "https://s3-alpha-sig.figma.com/img/c000/0000/c000000000000000000000000000000000000001?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "shot1",
+    "https://s3-alpha-sig.figma.com/img/c000/0000/c000000000000000000000000000000000000002?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "shot2",
+    "https://s3-alpha-sig.figma.com/img/c000/0000/c000000000000000000000000000000000000003?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "shot3",
+    "https://s3-alpha-sig.figma.com/img/c000/0000/c000000000000000000000000000000000000004?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "shot4",
+    "https://s3-alpha-sig.figma.com/img/c000/0000/c000000000000000000000000000000000000005?Expires=1767225600&Signature=synthetic&Key-Pair-Id=SYNTHETIC": "shot5"
+  }
+}

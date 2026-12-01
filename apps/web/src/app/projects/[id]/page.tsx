@@ -7,6 +7,7 @@ import {
   githubRepos,
   pageSpecs,
   projects,
+  readLatestFigmaImport,
   runEvents,
   runs,
   shareLinks,
@@ -16,6 +17,7 @@ import { RUN_KINDS, runEventSchema } from '@page-flow/shared';
 import { getSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { env } from '@/lib/env';
+import { figmaImportView } from '@/lib/figma-imports';
 import { type ContrastEvent, isContrastEvent } from './plan-review';
 import { SyncBadge } from './sync-badge';
 import { syncStatus } from './sync-status';
@@ -59,12 +61,17 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     .limit(1);
   let contrast: ContrastEvent[] = [];
   if (spec) {
-    // A project runs one run at a time, so the spec comes from the last plan run started before it.
+    // A project runs one run at a time, so the spec comes from the last plan (or Figma import, D29)
+    // run started before it.
     const [planRun] = await db
       .select({ id: runs.id })
       .from(runs)
       .where(
-        and(eq(runs.projectId, id), eq(runs.kind, 'plan'), lte(runs.createdAt, spec.createdAt)),
+        and(
+          eq(runs.projectId, id),
+          inArray(runs.kind, ['plan', 'figma_import']),
+          lte(runs.createdAt, spec.createdAt),
+        ),
       )
       .orderBy(desc(runs.createdAt))
       .limit(1);
@@ -85,6 +92,11 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       });
     }
   }
+
+  // Shown with the plan only when that import produced it; a later brief plan replaces it.
+  const latestImport = spec ? await readLatestFigmaImport(db, id) : null;
+  const figmaImport =
+    latestImport && latestImport.pageSpecId === spec?.id ? figmaImportView(latestImport) : null;
 
   const isAdmin = role === 'admin';
   // Only admins may manage links; the token hash never leaves the server.
@@ -124,8 +136,10 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       projectId={project.id}
       projectName={project.name}
       initialTab={typeof tab === 'string' ? tab : undefined}
-      runKinds={[...RUN_KINDS]}
+      // A Figma import needs its URL, so it starts from the Figma tab, not the chat.
+      runKinds={RUN_KINDS.filter((k) => k !== 'figma_import')}
       plan={spec ? { id: spec.id, spec: spec.plan, contrast } : null}
+      figmaImport={figmaImport}
       sharing={{
         slug: project.slug,
         rootDomain: env().ROOT_DOMAIN,

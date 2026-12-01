@@ -96,7 +96,8 @@ const REQUIRED: Record<string, string[]> = {
   'member.change': ['packages/db/src/admin.ts'],
   'provider_key.set': ['packages/db/src/provider-keys.ts'],
   'provider_key.deleted': ['packages/db/src/provider-keys.ts'],
-  'provider_key.validation_failed': ['apps/web/src/app/api/me/provider-keys/[provider]/route.ts'],
+  // putProviderKey, called by PUT /api/me/provider-keys/:provider and PUT /api/me/figma-token.
+  'provider_key.validation_failed': ['apps/web/src/lib/provider-keys.ts'],
 };
 
 describe('audit action coverage (P10.6)', () => {
@@ -108,6 +109,13 @@ describe('audit action coverage (P10.6)', () => {
       expect([f, src.includes(`'${action}'`)]).toEqual([f, true]);
       expect([f, /\baudit\(|insert\(auditLog\)/.test(src)]).toEqual([f, true]);
     }
+  });
+
+  it.each([
+    'apps/web/src/app/api/me/provider-keys/[provider]/route.ts',
+    'apps/web/src/app/api/me/figma-token/route.ts',
+  ])('%s saves keys through putProviderKey (validation_failed)', (f) => {
+    expect(readFileSync(path.join(ROOT, f), 'utf8')).toMatch(/\bputProviderKey\(/);
   });
 
   it.each(Object.keys(REQUIRED))('%s is listed in docs/contracts.md', (action) => {

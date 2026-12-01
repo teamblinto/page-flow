@@ -24,7 +24,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
+import type { FigmaImportView } from '@/lib/figma-imports';
 import { BriefPanel } from './brief-panel';
+import { FigmaPanel } from './figma-panel';
 import { HistoryPanel } from './history-panel';
 import { previewUrl } from './history-sharing';
 import { type ShareLink, SharingPanel } from './sharing-panel';
@@ -34,6 +36,7 @@ import { describe, post } from './run-client';
 const TABS = {
   chat: 'Chat',
   brief: 'Brief',
+  figma: 'Figma',
   plan: 'Plan',
   history: 'History',
   sharing: 'Sharing',
@@ -59,6 +62,7 @@ export function Workspace({
   projectName,
   runKinds,
   plan,
+  figmaImport,
   sharing,
   syncBadge,
   initialTab,
@@ -67,6 +71,8 @@ export function Workspace({
   projectName: string;
   runKinds: string[];
   plan: ProposedPlan | null;
+  /** The latest Figma import when it produced `plan`. */
+  figmaImport: FigmaImportView | null;
   sharing: {
     slug: string;
     rootDomain: string;
@@ -79,7 +85,10 @@ export function Workspace({
   initialTab?: string;
 }) {
   const tabs = (Object.keys(TABS) as Tab[]).filter(
-    (t) => t !== 'sharing' || sharing.role === 'admin',
+    (t) =>
+      (t !== 'sharing' || sharing.role === 'admin') &&
+      // Starting an import needs member; viewers still see the mapping in the Plan tab.
+      (t !== 'figma' || sharing.role !== 'viewer'),
   );
   const [entries, setEntries] = useState<Entry[]>([]);
   const [message, setMessage] = useState('');
@@ -283,8 +292,13 @@ export function Workspace({
           <Pane id="brief" tab={tab}>
             <BriefPanel projectId={projectId} />
           </Pane>
+          {sharing.role !== 'viewer' && (
+            <Pane id="figma" tab={tab}>
+              <FigmaPanel projectId={projectId} />
+            </Pane>
+          )}
           <Pane id="plan" tab={tab}>
-            <PlanPanel projectId={projectId} plan={plan} />
+            <PlanPanel projectId={projectId} plan={plan} figmaImport={figmaImport} />
           </Pane>
           <Pane id="history" tab={tab}>
             <HistoryPanel

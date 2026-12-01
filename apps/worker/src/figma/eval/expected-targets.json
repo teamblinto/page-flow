@@ -1,0 +1,25 @@
+{
+  "$comment": "Hand-labelled outline targets per synthetic fixture (see mapping-eval.ts). Each entry is the section index, the fixture's section name (for the reader only, never printed) and the expected target: a component name from infra/lp-runtime/fixture-kit/catalog.json, or \"custom\".",
+  "kitVersion": "0.0.0-fixture",
+  "fixtures": {
+    "saas-landing": [
+      { "index": 0, "section": "Hero", "expected": "Hero" },
+      { "index": 1, "section": "Features", "expected": "custom" },
+      { "index": 2, "section": "Pricing", "expected": "custom" },
+      { "index": 3, "section": "FAQ", "expected": "custom" },
+      { "index": 4, "section": "Footer", "expected": "custom" }
+    ],
+    "portfolio": [
+      { "index": 0, "section": "Hero", "expected": "Hero" },
+      { "index": 1, "section": "Gallery", "expected": "custom" },
+      { "index": 2, "section": "Contact", "expected": "custom" }
+    ],
+    "event": [
+      { "index": 0, "section": "Hero", "expected": "Hero" },
+      { "index": 1, "section": "Schedule timeline", "expected": "custom" },
+      { "index": 2, "section": "Speakers", "expected": "custom" },
+      { "index": 3, "section": "Venue map 3D orbit", "expected": "custom" },
+      { "index": 4, "section": "Footer", "expected": "custom" }
+    ]
+  }
+}

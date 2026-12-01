@@ -30,8 +30,16 @@ const inputSchema = z.object({
 // D20 raw upload path; checked so a bad row can never bind another project's file or a path outside raw/.
 const RAW_PATH = /^raw\/([0-9a-f-]{36})\/[0-9a-f]{64}\.[a-z0-9]{1,10}$/;
 
-/** Host path of a raw upload, after checking through the read-only ASSETS_DIR view that it is a file of this project. */
-export async function rawHostPath(projectId: string, asset: { id: string; path: string }) {
+/**
+ * Host path of a raw upload, after checking through the read-only ASSETS_DIR view that it is a file of this project.
+ * A `figma` asset keeps no raw file (D29e; its path is a `figma:` marker), so it is refused before the path is read.
+ */
+export async function rawHostPath(
+  projectId: string,
+  asset: { id: string; path: string; source: 'upload' | 'figma' },
+) {
+  if (asset.source !== 'upload')
+    throw new Error(`Upload ${asset.id} is a Figma image and has no raw file.`);
   if (RAW_PATH.exec(asset.path)?.[1] !== projectId)
     throw new Error(`Upload ${asset.id} has an invalid path.`);
   const stat = await lstat(path.join(env.ASSETS_DIR, asset.path)).catch(() => null);
@@ -50,7 +58,13 @@ export async function parseUploads(
   const { projectId, assetIds } = inputSchema.parse(input);
   const ids = [...new Set(assetIds)];
   const rows = await ctx.db
-    .select({ id: assets.id, mime: assets.mime, path: assets.path, status: assets.status })
+    .select({
+      id: assets.id,
+      mime: assets.mime,
+      path: assets.path,
+      status: assets.status,
+      source: assets.source,
+    })
     .from(assets)
     .where(and(eq(assets.projectId, projectId), inArray(assets.id, ids)));
   const byId = new Map(rows.map((r) => [r.id, r]));
@@ -60,6 +74,9 @@ export async function parseUploads(
   for (const id of ids) {
     const a = byId.get(id);
     if (!a) throw new Error(`Upload ${id} was not found in this project.`);
+    // Checked before status and type: a figma row is `ready` and an image, but has nothing under raw/ to parse.
+    if (a.source === 'figma')
+      throw new Error(`Upload ${id} is a Figma image and cannot be parsed.`);
     if (a.status !== 'ready') throw new Error(`Upload ${id} is not ready (${a.status}).`);
     const kind = KIND_BY_MIME[a.mime];
     if (!kind) throw new Error(`Upload ${id} (${a.mime}) cannot be parsed.`);

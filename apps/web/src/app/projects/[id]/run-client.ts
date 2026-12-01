@@ -43,6 +43,8 @@ export function describe(e: RunEvent): string | null {
       return e.source === 'user'
         ? `Using your ${e.provider} key`
         : `Using the server ${e.provider} key`;
+    case 'figma_section_mapped':
+      return `Section ${e.index + 1} → ${e.target === 'custom' ? 'custom section' : e.target}`;
     case 'error':
       return `Error: ${e.message}`;
     default:

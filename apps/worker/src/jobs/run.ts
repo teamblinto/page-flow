@@ -19,6 +19,8 @@ import {
 import { JOBS, type JobPayloads, type RunEvent, type RunStatus } from '@page-flow/shared';
 import { runIntake } from '../agent/intake.js';
 import { refreshChatSummary } from '../agent/chat-summary.js';
+import { startFigmaCustomRun } from '../agent/figma-custom.js';
+import { runFigmaImport } from '../agent/figma-import.js';
 import { DAILY_BUDGET_USD, RUN_TIME_LIMIT_MS, runEditAgent } from '../agent/loop.js';
 import { runPlan } from '../agent/plan.js';
 import { env } from '../env.js';
@@ -103,6 +105,7 @@ export async function handleRun(
   }
 
   let refreshSummary = false;
+  let generatedSpecId: string | undefined;
   try {
     await db
       .update(runs)
@@ -120,6 +123,12 @@ export async function handleRun(
       await finish('succeeded');
       return;
     }
+    if (run.kind === 'figma_import') {
+      // The run id names the fetch's image folder: a run is processed once (status check above).
+      await runFigmaImport({ ctx, run, emit, signal: jobSignal, jobId: runId });
+      await finish('succeeded');
+      return;
+    }
     if (run.kind === 'generate') {
       const version = await runGenerate({
         ctx,
@@ -132,6 +141,8 @@ export async function handleRun(
       await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
       await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
       await finish('succeeded');
+      // Only here: if anything above throws, the run is marked failed and must start no D29g follow-up.
+      generatedSpecId = version.specId;
       return;
     }
     if (run.kind !== 'edit') {
@@ -181,12 +192,13 @@ export async function handleRun(
     await finish('succeeded');
     refreshSummary = true;
   } catch (err) {
-    // Intake, plan and generate errors can carry client material (prompt, parser output, spec); log the name only.
-    const noWorkspace = run.kind === 'intake' || run.kind === 'plan';
+    // Intake, plan, Figma import and generate errors can carry client material (prompt, parser output, design,
+    // spec); log the name only.
+    const noWorkspace = run.kind === 'intake' || run.kind === 'plan' || run.kind === 'figma_import';
     if (noWorkspace || run.kind === 'generate')
       log.error({ runId, name: err instanceof Error ? err.name : typeof err }, 'run failed');
     else log.error({ err, runId }, 'run failed');
-    // Intake and plan write no workspace files, so there is nothing to restore.
+    // Intake, plan and Figma import write no workspace files, so there is nothing to restore.
     if (!noWorkspace) {
       // Renewed first: a run that outlived its lease must not reset under another writer.
       const held = await acquireProjectLease(db, {
@@ -219,6 +231,16 @@ export async function handleRun(
     );
   } finally {
     await releaseProjectLease(db, { projectId: project.id, writer });
+    // D29g, after the generate run is finished and its lease released, so the follow-up edit run is not refused by
+    // the one-active-run index or the lease. Generate has succeeded either way; a failure here is only logged.
+    if (generatedSpecId)
+      await startFigmaCustomRun(ctx, { projectId: project.id, specId: generatedSpecId }).catch(
+        (e: unknown) =>
+          log.error(
+            { runId, name: e instanceof Error ? e.name : typeof e },
+            'figma custom sections run not started',
+          ),
+      );
   }
   // After the lease is released: it writes no workspace files, so the next edit need not wait for it.
   // It logs its own failure and never throws.
