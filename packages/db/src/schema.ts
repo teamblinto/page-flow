@@ -1,5 +1,7 @@
 import {
+  ASSET_SOURCES,
   ASSET_STATUSES,
+  FIGMA_CACHE_KINDS,
   DEV_SLOT_STATUSES,
   MODEL_ROLES,
   PROJECT_ROLES,
@@ -11,6 +13,7 @@ import { sql } from 'drizzle-orm';
 import {
   bigserial,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -45,6 +48,7 @@ export const projectRole = pgEnum('project_role', PROJECT_ROLES);
 export const versionSource = pgEnum('version_source', VERSION_SOURCES);
 export const assetStatus = pgEnum('asset_status', ASSET_STATUSES);
 export const devSlotStatus = pgEnum('dev_slot_status', DEV_SLOT_STATUSES);
+export const assetSource = pgEnum('asset_source', ASSET_SOURCES);
 export const pageSpecStatus = pgEnum('page_spec_status', ['proposed', 'approved']);
 export const messageRole = pgEnum('message_role', ['user', 'assistant']);
 export const deploymentStatus = pgEnum('deployment_status', [
@@ -179,7 +183,11 @@ export const assets = pgTable(
     size: integer('size').notNull(),
     mime: text('mime').notNull(),
     filename: text('filename').notNull(),
+    // `raw/<projectId>/<hash>.<ext>` for uploads. Figma rows keep no raw file and store the marker
+    // `figma:<fileKey>/<imageRef|render>`; the colon keeps it from ever resolving under raw/, and code that reads
+    // raw bytes must refuse `source = 'figma'`.
     path: text('path').notNull(),
+    source: assetSource('source').notNull().default('upload'),
     // Only `ready` assets are listed or served; a new upload waits for the worker's `asset-process` job.
     status: assetStatus('status').notNull().default('pending'),
     // `hash` stays the raw upload's sha256; these describe the served bytes and are set on `ready`.
@@ -188,7 +196,13 @@ export const assets = pgTable(
     createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
   },
-  (t) => [index('assets_project_id_hash_idx').on(t.projectId, t.hash)],
+  (t) => [
+    index('assets_project_id_hash_idx').on(t.projectId, t.hash),
+    // One Figma asset per downloaded image per project, so a re-import reuses it (insertFigmaAsset).
+    uniqueIndex('assets_figma_project_id_hash_uq')
+      .on(t.projectId, t.hash)
+      .where(sql`${t.source} = 'figma'`),
+  ],
 );
 
 export const briefs = pgTable(
@@ -467,4 +481,51 @@ export const userProviderKeys = pgTable(
     updatedAt: updatedAt(),
   },
   (t) => [unique('user_provider_keys_user_id_provider_uq').on(t.userId, t.provider)],
+);
+
+// D29: one row per Figma import run, linking the proposed spec to the per-section mapping shown for review.
+export const figmaImports = pgTable(
+  'figma_imports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: projectId(),
+    runId: uuid('run_id').references(() => runs.id, { onDelete: 'set null' }),
+    pageSpecId: uuid('page_spec_id')
+      .unique('figma_imports_page_spec_id_uq')
+      .references(() => pageSpecs.id, { onDelete: 'set null' }),
+    fileKey: text('file_key').notNull(),
+    nodeId: text('node_id').notNull(),
+    version: text('version').notNull(),
+    // FigmaMapping; always re-parsed with figmaMappingSchema.
+    mapping: jsonb('mapping').notNull(),
+    renderAssetId: uuid('render_asset_id').references(() => assets.id, { onDelete: 'set null' }),
+    // D29g: the follow-up edit run that builds the custom sections.
+    customRunId: uuid('custom_run_id').references(() => runs.id, { onDelete: 'set null' }),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('figma_imports_project_id_created_at_idx').on(t.projectId, t.createdAt)],
+);
+
+// D29d: validated Figma answers, scoped to the project (a project never reads another's cache) and to the file
+// version, so a new version is a miss. Every import re-reads the version with the creator's token first.
+export const figmaCache = pgTable(
+  'figma_cache',
+  {
+    projectId: projectId(),
+    fileKey: text('file_key').notNull(),
+    version: text('version').notNull(),
+    nodeId: text('node_id').notNull().default(''), // '' for file-level answers
+    kind: text('kind').notNull(),
+    body: jsonb('body').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.fileKey, t.version, t.nodeId, t.kind] }),
+    index('figma_cache_created_at_idx').on(t.createdAt),
+    check(
+      'figma_cache_kind_ck',
+      sql.raw(`kind in (${FIGMA_CACHE_KINDS.map((k) => `'${k}'`).join(', ')})`),
+    ),
+  ],
 );

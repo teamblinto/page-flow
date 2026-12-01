@@ -28,3 +28,16 @@ export {
   readEncryptedProviderKey,
   setProviderKey,
 } from './provider-keys.js';
+export {
+  getFigmaCache,
+  insertFigmaAsset,
+  insertFigmaImport,
+  pruneFigmaCache,
+  putFigmaCache,
+  readFigmaImportBySpec,
+  readLatestFigmaImport,
+  setFigmaImportCustomRun,
+  type FigmaAssetRow,
+  type FigmaCacheKey,
+  type FigmaImportRow,
+} from './figma.js';
