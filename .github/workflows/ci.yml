@@ -62,3 +62,23 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_SMOKE_MODEL: ${{ vars.OPENAI_SMOKE_MODEL }}
         run: node --env-file=.env.example apps/worker/dist/smoke/provider-smoke.js
+
+  figma-smoke:
+    # One real Figma import fetch (P14.5, D29h): every endpoint the worker reads, the download host list and the
+    # render download; no model, database or Docker. Skips with exit 0 when the token or the URL is missing, so fork
+    # PRs pass.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @page-flow/worker... build
+      - name: Figma smoke test
+        env:
+          FIGMA_SMOKE_TOKEN: ${{ secrets.FIGMA_SMOKE_TOKEN }}
+          FIGMA_SMOKE_URL: ${{ vars.FIGMA_SMOKE_URL }}
+        run: node apps/worker/dist/smoke/figma-smoke.js

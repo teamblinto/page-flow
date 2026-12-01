@@ -134,6 +134,11 @@ Remaining gaps after Phase 7–11:
 - `lp-runtime:<kit-version>` images for kit versions no longer in `infra/kits.json` are not pruned by the weekly job; remove them by hand.
 - P11.4 (backup restore drill) and P11.6 (week-1 memory measurement) are human tasks; P9b is out of scope for this round.
 
+Phase 14 results (P14.1–P14.5 on `feat/figma-import`; D29 decided in `docs/architecture.md`; P14.6 review still open):
+
+- Exists and is tested: the Figma contracts, migration `0006` and DB helpers (P14.1); the worker client, fetch, cache, normalisation and image downloads (P14.2); the mapping run and the D29g follow-up edit run (P14.3); the token routes, import route, asset content route and UI (P14.4); the live smoke `apps/worker/src/smoke/figma-smoke.ts` with the `figma-smoke` CI job, `FIGMA_SMOKE_TOKEN`/`FIGMA_SMOKE_URL` in `.env.example`, `docs/contracts.md` and `infra/check-compose-secrets.mjs` (no service may hold the token), and the report-only mapping eval `apps/worker/src/figma/eval/mapping-eval.ts` with hand-labelled targets (P14.5). Both scripts skip with exit 0 without their inputs and are unit-tested on the fixtures with a fake `fetch` and a scripted model.
+- Not verified live: there is no real Figma token or sample frame yet, so the smoke has only ever skipped and `FIGMA_DOWNLOAD_HOSTS` is not yet confirmed against the real API; the three fixtures (`saas-landing`, `portfolio`, `event`) are synthetic, hand-written in the documented shapes; the real-model mapping eval has not been run (the local Anthropic key is invalid), and its labels are against the fixture kit, whose only component is `Hero`. The owner must set the `FIGMA_SMOKE_TOKEN` Actions secret and the `FIGMA_SMOKE_URL` repository variable, supply real frames to re-record the fixtures, and run the eval with a valid key; D14 still sets no threshold.
+
 Known limits (Phase 5):
 
 - The worker reads the project template from `PROJECT_TEMPLATE_DIR` (default `/opt/page-flow/project-template`, the Dockerfile path); set it to `infra/project-template` for host `pnpm dev`.
