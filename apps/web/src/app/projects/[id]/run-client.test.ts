@@ -34,4 +34,13 @@ describe('describe', () => {
       'Using the server openai key',
     );
   });
+
+  it('shows which kit component a Figma section became', () => {
+    expect(describeEvent({ type: 'figma_section_mapped', index: 0, target: 'Hero' })).toBe(
+      'Section 1 → Hero',
+    );
+    expect(describeEvent({ type: 'figma_section_mapped', index: 2, target: 'custom' })).toBe(
+      'Section 3 → custom section',
+    );
+  });
 });

@@ -71,7 +71,7 @@ export const postAssets = route(
   },
 );
 
-/** Lists the project's processed assets; only `ready` ones are listed (D20). */
+/** Lists the project's processed uploads; only `ready` ones (D20), never Figma assets (D29e), for the brief UI. */
 export const listAssets = route({ minRole: 'member' }, async ({ params }) => {
   const rows = await getDb()
     .select({
@@ -82,7 +82,13 @@ export const listAssets = route({ minRole: 'member' }, async ({ params }) => {
       status: assets.status,
     })
     .from(assets)
-    .where(and(eq(assets.projectId, params.id!), eq(assets.status, 'ready')))
+    .where(
+      and(
+        eq(assets.projectId, params.id!),
+        eq(assets.status, 'ready'),
+        eq(assets.source, 'upload'),
+      ),
+    )
     .orderBy(asc(assets.createdAt));
   return Response.json({ assets: rows });
 });

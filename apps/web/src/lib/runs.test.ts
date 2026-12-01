@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { aiModels, assets, createDb, messages, runs, user } from '@page-flow/db';
+import {
+  aiModels,
+  assets,
+  createDb,
+  deleteProviderKey,
+  messages,
+  runs,
+  setProviderKey,
+  user,
+} from '@page-flow/db';
 import { route } from './api';
 import { createProject } from './projects';
 import { runBody, startRun } from './runs';
@@ -28,6 +37,8 @@ const testEnv = {
   PROVIDER_KEY_SECRET: 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=',
 };
 
+const FIGMA_URL = 'https://www.figma.com/design/AbCdEfGhIj1234/Landing?node-id=12-34';
+
 describe('runBody', () => {
   it.each([
     [{ kind: 'intake', text: 'hi' }],
@@ -35,6 +46,8 @@ describe('runBody', () => {
     [{ kind: 'edit', message: 'make it blue' }],
     [{ kind: 'edit', retryOfRunId: randomUUID(), aiModelId: randomUUID() }],
     [{ kind: 'plan' }],
+    [{ kind: 'figma_import', url: FIGMA_URL }],
+    [{ kind: 'figma_import', url: FIGMA_URL, tokens: { color: { primary: '#123456' } } }],
   ])('accepts %j', (body) => {
     expect(runBody.safeParse(body).success).toBe(true);
   });
@@ -48,6 +61,9 @@ describe('runBody', () => {
     [{ kind: 'edit', aiModelId: randomUUID() }],
     [{ kind: 'edit', retryOfRunId: randomUUID(), aiModelId: randomUUID(), message: 'x' }],
     [{ kind: 'edit', retryOfRunId: 'nope', aiModelId: randomUUID() }],
+    [{ kind: 'figma_import' }],
+    [{ kind: 'figma_import', url: FIGMA_URL, message: 'x' }],
+    [{ kind: 'figma_import', url: FIGMA_URL, tokens: { color: 'red' } }],
   ])('rejects %j', (body) => {
     expect(runBody.safeParse(body).success).toBe(false);
   });
@@ -286,6 +302,99 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
         .where(eq(runs.id, failedId));
       await expectRefused(await retry(pid, failedId, used), 422, 'model_same', pid);
       expect((await retry(pid, failedId, other)).status).toBe(201);
+    });
+  });
+
+  describe('figma_import (D29)', () => {
+    const connect = () =>
+      setProviderKey(db, {
+        userId,
+        provider: 'figma',
+        encrypted: { ciphertext: 'Y2lwaGVy', iv: 'aXY=', authTag: 'dGFn', keyVersion: 1 },
+        last4: 'abcd',
+      });
+
+    it('stores the input and enqueues the run like a plan run', async () => {
+      await connect();
+      const tokens = { color: { primary: '#123456' } };
+      const res = await send({ kind: 'figma_import', url: FIGMA_URL, tokens });
+      expect(res.status).toBe(201);
+      const { runId } = await res.json();
+      const [row] = await db.select().from(runs).where(eq(runs.id, runId));
+      expect(row).toMatchObject({
+        kind: 'figma_import',
+        status: 'queued',
+        createdBy: userId,
+        input: { url: FIGMA_URL, tokens },
+      });
+      expect(holder.enqueue).toHaveBeenCalledWith('run', { runId });
+      // One active run per project, as for every kind.
+      const again = await send({ kind: 'figma_import', url: FIGMA_URL });
+      expect(again.status).toBe(409);
+      expect((await again.json()).error).toBe('run_active');
+      await db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, runId));
+    });
+
+    it.each([
+      'https://evil.com/design/AbCdEfGhIj1234/Landing?node-id=12-34',
+      'https://figma.com.evil.com/design/AbCdEfGhIj1234/Landing?node-id=12-34',
+      'http://www.figma.com/design/AbCdEfGhIj1234/Landing?node-id=12-34',
+      'https://www.figma.com/board/AbCdEfGhIj1234/Landing?node-id=12-34',
+      'https://www.figma.com/design/AbCdEfGhIj1234/Landing',
+      'not a url',
+      `${FIGMA_URL}&x=${'a'.repeat(2100)}`,
+    ])('refuses %s with 400 invalid_figma_url and queues nothing', async (bad) => {
+      await connect();
+      const before = await runCount();
+      const res = await send({ kind: 'figma_import', url: bad });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'invalid_figma_url' });
+      expect(await runCount()).toBe(before);
+      expect(holder.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('refuses a token export over the cap with 400 and queues nothing', async () => {
+      await connect();
+      const before = await runCount();
+      const tokens = { color: Object.fromEntries([['big', 'x'.repeat(70_000)]]) };
+      const res = await send({ kind: 'figma_import', url: FIGMA_URL, tokens });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe('invalid_request');
+      expect(await runCount()).toBe(before);
+      expect(holder.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('answers 409 figma_not_connected without a saved token and queues nothing', async () => {
+      await deleteProviderKey(db, userId, 'figma');
+      const before = await runCount();
+      const res = await send({ kind: 'figma_import', url: FIGMA_URL });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: 'figma_not_connected' });
+      expect(await runCount()).toBe(before);
+      expect(holder.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('intake refuses a figma asset with 400 invalid_assets', async () => {
+      const hash = randomUUID().replaceAll('-', '').repeat(2);
+      const [a] = await db
+        .insert(assets)
+        .values({
+          projectId,
+          hash,
+          size: 1,
+          mime: 'image/png',
+          filename: 'render.png',
+          path: 'figma:AbCdEfGhIj1234/render',
+          source: 'figma',
+          status: 'ready',
+          processedHash: hash,
+          processedMime: 'image/png',
+        })
+        .returning();
+      const res = await send({ kind: 'intake', assetIds: [a!.id] });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe('invalid_assets');
+      expect(holder.enqueue).not.toHaveBeenCalled();
     });
   });
 
