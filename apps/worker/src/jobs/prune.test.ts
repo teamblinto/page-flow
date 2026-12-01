@@ -1,6 +1,17 @@
 // Runs only with TEST_DATABASE_URL pointing at a migrated, disposable database.
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  lutimes,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { eq, inArray } from 'drizzle-orm';
@@ -16,14 +27,88 @@ import {
   shareLinks,
   user,
 } from '@page-flow/db';
+import { FIGMA_LIMITS } from '@page-flow/shared';
 import { env } from '../env.js';
-import { handlePrune } from './prune.js';
+import { handlePrune, pruneFigmaJobDirs } from './prune.js';
 import type { Ctx } from './run.js';
 
 vi.mock('../env.js', () => ({ env: {} }));
 
 const url = process.env.TEST_DATABASE_URL;
 const DAY = 86_400_000;
+
+describe('pruneFigmaJobDirs', () => {
+  const MAX_AGE = 2 * FIGMA_LIMITS.importTimeoutMs;
+  let base = '';
+  let ws = '';
+  const now = Date.now();
+  const old = new Date(now - MAX_AGE - 60_000);
+  const recent = new Date(now - MAX_AGE + 60_000);
+  const figma = () => path.join(ws, '.figma');
+  const age = (p: string, t: Date) => utimes(p, t, t);
+
+  beforeAll(async () => {
+    base = await mkdtemp(path.join(tmpdir(), 'pf-prune-figma-'));
+  });
+  afterAll(() => rm(base, { recursive: true, force: true }));
+
+  async function outside() {
+    const dir = path.join(base, `outside-${randomUUID()}`);
+    await mkdir(dir);
+    await writeFile(path.join(dir, 'keep'), 'x');
+    return dir;
+  }
+
+  it('removes .figma entries older than twice the import timeout and keeps recent ones', async () => {
+    ws = await mkdtemp(path.join(base, 'ws-'));
+    const stale = path.join(figma(), randomUUID());
+    const live = path.join(figma(), randomUUID());
+    await mkdir(stale, { recursive: true });
+    await mkdir(live);
+    await writeFile(path.join(stale, '0.img'), 'bytes');
+    await writeFile(path.join(live, '0.img'), 'bytes');
+    await writeFile(path.join(figma(), 'stray'), 'x');
+    await age(stale, old);
+    await age(live, recent);
+    await age(path.join(figma(), 'stray'), old);
+    // A project workspace next to .figma, however old, is never touched.
+    await mkdir(path.join(ws, 'some-project'));
+    await age(path.join(ws, 'some-project'), old);
+
+    expect(await pruneFigmaJobDirs(ws, now)).toBe(2);
+    expect(await readdir(figma())).toEqual([path.basename(live)]);
+    expect(await readdir(live)).toEqual(['0.img']);
+    expect((await readdir(ws)).sort()).toEqual(['.figma', 'some-project']);
+  });
+
+  it('removes an old symlink itself, never its target, and never follows links inside a folder', async () => {
+    ws = await mkdtemp(path.join(base, 'ws-'));
+    const target = await outside();
+    await mkdir(figma());
+    const link = path.join(figma(), randomUUID());
+    await symlink(target, link);
+    await lutimes(link, old, old);
+    const job = path.join(figma(), randomUUID());
+    await mkdir(job);
+    await symlink(target, path.join(job, 'escape'));
+    await age(job, old);
+
+    expect(await pruneFigmaJobDirs(ws, now)).toBe(2);
+    expect(await readdir(figma())).toEqual([]);
+    expect(await readFile(path.join(target, 'keep'), 'utf8')).toBe('x');
+  });
+
+  it('does nothing when .figma is a symlink or missing', async () => {
+    ws = await mkdtemp(path.join(base, 'ws-'));
+    expect(await pruneFigmaJobDirs(ws, now)).toBe(0);
+    const target = await outside();
+    await age(path.join(target, 'keep'), old);
+    await symlink(target, figma());
+    expect(await pruneFigmaJobDirs(ws, now)).toBe(0);
+    expect(await readdir(target)).toEqual(['keep']);
+    expect((await lstat(figma())).isSymbolicLink()).toBe(true);
+  });
+});
 
 describe.skipIf(!url)('prune job', () => {
   const { db, pool } = createDb(url ?? '');
@@ -33,8 +118,12 @@ describe.skipIf(!url)('prune job', () => {
 
   beforeAll(async () => {
     base = await mkdtemp(path.join(tmpdir(), 'pf-prune-'));
-    Object.assign(env, { PREVIEWS_DIR: path.join(base, 'previews') });
+    Object.assign(env, {
+      PREVIEWS_DIR: path.join(base, 'previews'),
+      WORKSPACES_DIR: path.join(base, 'workspaces'),
+    });
     await mkdir(env.PREVIEWS_DIR);
+    await mkdir(env.WORKSPACES_DIR);
     await db.insert(user).values({ id: userId, name: 'Owner', email: `${userId}@example.com` });
   });
 
@@ -181,6 +270,15 @@ describe.skipIf(!url)('prune job', () => {
       .from(runEvents)
       .where(eq(runEvents.runId, run!.id));
     expect(left.map((r) => r.seq).sort()).toEqual([2, 3]);
+  });
+
+  it('removes stale per-job Figma folders under WORKSPACES_DIR', async () => {
+    const stale = path.join(env.WORKSPACES_DIR, '.figma', randomUUID());
+    await mkdir(stale, { recursive: true });
+    const t = new Date(Date.now() - 2 * FIGMA_LIMITS.importTimeoutMs - 60_000);
+    await utimes(stale, t, t);
+    await handlePrune(ctx);
+    expect(await readdir(path.join(env.WORKSPACES_DIR, '.figma'))).toEqual([]);
   });
 
   it('deletes Figma cache rows older than 30 days and keeps recent ones', async () => {
