@@ -137,6 +137,27 @@ describe.skipIf(!url)('parseUploads', () => {
     expect(fake.runOneShot).not.toHaveBeenCalled();
   });
 
+  it('refuses a Figma image, which has no raw file (D29e)', async () => {
+    const projectId = await newProject();
+    const hash = 'a'.repeat(64);
+    const a = await asset(
+      projectId,
+      {
+        mime: 'image/png',
+        source: 'figma',
+        path: 'figma:AbCdEf012345/render',
+        hash,
+        processedHash: hash,
+        processedMime: 'image/png',
+      },
+      false,
+    );
+    await expect(parseUploads(ctx, { projectId, assetIds: [a.id] })).rejects.toThrow(
+      `Upload ${a.id} is a Figma image and cannot be parsed.`,
+    );
+    expect(fake.runOneShot).not.toHaveBeenCalled();
+  });
+
   it('refuses a stored path outside its project raw folder', async () => {
     const projectId = await newProject();
     const a = await asset(projectId, { path: `raw/${projectId}/../../etc/passwd` }, false);

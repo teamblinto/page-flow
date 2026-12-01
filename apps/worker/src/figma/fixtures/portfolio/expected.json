@@ -1,0 +1,233 @@
+{
+  "fileKey": "SynthPortfolio02",
+  "nodeId": "3:4",
+  "version": "4711000000000000002",
+  "frame": {
+    "name": "Portfolio — Home",
+    "width": 1280,
+    "height": 2280
+  },
+  "sections": [
+    {
+      "index": 0,
+      "nodeId": "3:104",
+      "name": "Hero",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "width": 1280,
+        "height": 720
+      },
+      "texts": [
+        {
+          "nodeId": "3:102",
+          "name": "Name",
+          "characters": "Mara Quill",
+          "fontSize": 56,
+          "fontWeight": 800
+        },
+        {
+          "nodeId": "3:103",
+          "name": "Role",
+          "characters": "Product designer, Lisbon",
+          "fontSize": 20,
+          "fontWeight": 400
+        }
+      ],
+      "imageRefs": ["b0000000000000000000000000000000000000a1"],
+      "childCount": 3
+    },
+    {
+      "index": 1,
+      "nodeId": "3:112",
+      "name": "Gallery",
+      "box": {
+        "x": 0,
+        "y": 720,
+        "width": 1280,
+        "height": 1000
+      },
+      "texts": [
+        {
+          "nodeId": "3:105",
+          "name": "Title",
+          "characters": "Selected work",
+          "fontSize": 36,
+          "fontWeight": 700
+        }
+      ],
+      "imageRefs": [
+        "c000000000000000000000000000000000000001",
+        "c000000000000000000000000000000000000002",
+        "c000000000000000000000000000000000000003",
+        "c000000000000000000000000000000000000004",
+        "c000000000000000000000000000000000000005",
+        "c000000000000000000000000000000000000006"
+      ],
+      "childCount": 7
+    },
+    {
+      "index": 2,
+      "nodeId": "3:119",
+      "name": "Contact",
+      "box": {
+        "x": 0,
+        "y": 1720,
+        "width": 1280,
+        "height": 560
+      },
+      "texts": [
+        {
+          "nodeId": "3:113",
+          "name": "Title",
+          "characters": "Let's work together",
+          "fontSize": 40,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "3:114",
+          "name": "Email",
+          "characters": "hello@example.com",
+          "fontSize": 20,
+          "fontWeight": 400
+        },
+        {
+          "nodeId": "3:115",
+          "name": "Field label",
+          "characters": "Your message",
+          "fontSize": 14,
+          "fontWeight": 400
+        },
+        {
+          "nodeId": "3:116",
+          "name": "Label",
+          "characters": "Send",
+          "fontSize": 16,
+          "fontWeight": 600
+        }
+      ],
+      "imageRefs": [],
+      "childCount": 3
+    }
+  ],
+  "colors": [
+    {
+      "name": "color/primary",
+      "hex": "#ea580c",
+      "source": "variable"
+    },
+    {
+      "name": "color/surface",
+      "hex": "#fafaf9",
+      "source": "variable"
+    },
+    {
+      "hex": "#111827",
+      "source": "fill"
+    },
+    {
+      "hex": "#ffffff",
+      "source": "fill"
+    },
+    {
+      "hex": "#e7e5e4",
+      "source": "fill"
+    },
+    {
+      "hex": "#1c1917",
+      "source": "fill"
+    },
+    {
+      "hex": "#292524",
+      "source": "fill"
+    }
+  ],
+  "textStyles": [
+    {
+      "fontFamily": "Inter",
+      "fontSize": 20,
+      "fontWeight": 400,
+      "lineHeightPx": 28
+    },
+    {
+      "fontFamily": "Fraunces",
+      "fontSize": 56,
+      "fontWeight": 800,
+      "lineHeightPx": 78.4
+    },
+    {
+      "fontFamily": "Fraunces",
+      "fontSize": 36,
+      "fontWeight": 700,
+      "lineHeightPx": 50.4
+    },
+    {
+      "fontFamily": "Fraunces",
+      "fontSize": 40,
+      "fontWeight": 700,
+      "lineHeightPx": 56
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 14,
+      "fontWeight": 400,
+      "lineHeightPx": 19.6
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 16,
+      "fontWeight": 600,
+      "lineHeightPx": 22.4
+    }
+  ],
+  "images": [
+    {
+      "ref": "render",
+      "nodeId": "3:4",
+      "sectionIndex": null,
+      "role": "render"
+    },
+    {
+      "ref": "b0000000000000000000000000000000000000a1",
+      "nodeId": "3:101",
+      "sectionIndex": 0,
+      "role": "fill"
+    },
+    {
+      "ref": "c000000000000000000000000000000000000001",
+      "nodeId": "3:106",
+      "sectionIndex": 1,
+      "role": "fill"
+    },
+    {
+      "ref": "c000000000000000000000000000000000000002",
+      "nodeId": "3:107",
+      "sectionIndex": 1,
+      "role": "fill"
+    },
+    {
+      "ref": "c000000000000000000000000000000000000003",
+      "nodeId": "3:108",
+      "sectionIndex": 1,
+      "role": "fill"
+    },
+    {
+      "ref": "c000000000000000000000000000000000000004",
+      "nodeId": "3:109",
+      "sectionIndex": 1,
+      "role": "fill"
+    },
+    {
+      "ref": "c000000000000000000000000000000000000005",
+      "nodeId": "3:110",
+      "sectionIndex": 1,
+      "role": "fill"
+    },
+    {
+      "ref": "c000000000000000000000000000000000000006",
+      "nodeId": "3:111",
+      "sectionIndex": 1,
+      "role": "fill"
+    }
+  ]
+}

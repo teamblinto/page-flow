@@ -1,0 +1,351 @@
+{
+  "fileKey": "SynthEventPage03",
+  "nodeId": "5:6",
+  "version": "4711000000000000003",
+  "frame": {
+    "name": "Event / DevConf 2027",
+    "width": 1440,
+    "height": 3400
+  },
+  "sections": [
+    {
+      "index": 0,
+      "nodeId": "5:106",
+      "name": "Hero",
+      "box": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 760
+      },
+      "texts": [
+        {
+          "nodeId": "5:101",
+          "name": "Kicker",
+          "characters": "June 12-14, 2027 · Porto",
+          "fontSize": 18,
+          "fontWeight": 600
+        },
+        {
+          "nodeId": "5:102",
+          "name": "Title",
+          "characters": "DevConf 2027",
+          "fontSize": 96,
+          "fontWeight": 800
+        },
+        {
+          "nodeId": "5:103",
+          "name": "</script><script>alert(1)</script>",
+          "characters": "Three days of talks and workshops.",
+          "fontSize": 22,
+          "fontWeight": 400
+        },
+        {
+          "nodeId": "5:104",
+          "name": "Label",
+          "characters": "Get tickets",
+          "fontSize": 16,
+          "fontWeight": 700
+        }
+      ],
+      "imageRefs": [],
+      "childCount": 4
+    },
+    {
+      "index": 1,
+      "nodeId": "5:125",
+      "name": "Schedule timeline",
+      "box": {
+        "x": 0,
+        "y": 760,
+        "width": 1440,
+        "height": 900
+      },
+      "texts": [
+        {
+          "nodeId": "5:107",
+          "name": "Title",
+          "characters": "Schedule",
+          "fontSize": 40,
+          "fontWeight": 800
+        },
+        {
+          "nodeId": "5:110",
+          "name": "Time",
+          "characters": "09:00",
+          "fontSize": 18,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "5:111",
+          "name": "Talk",
+          "characters": "Opening keynote",
+          "fontSize": 18,
+          "fontWeight": 400
+        },
+        {
+          "nodeId": "5:114",
+          "name": "Time",
+          "characters": "10:30",
+          "fontSize": 18,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "5:115",
+          "name": "Talk",
+          "characters": "Typed APIs at scale",
+          "fontSize": 18,
+          "fontWeight": 400
+        },
+        {
+          "nodeId": "5:118",
+          "name": "Time",
+          "characters": "13:00",
+          "fontSize": 18,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "5:119",
+          "name": "Talk",
+          "characters": "Workshops",
+          "fontSize": 18,
+          "fontWeight": 400
+        },
+        {
+          "nodeId": "5:122",
+          "name": "Time",
+          "characters": "16:00",
+          "fontSize": 18,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "5:123",
+          "name": "Talk",
+          "characters": "Lightning talks",
+          "fontSize": 18,
+          "fontWeight": 400
+        }
+      ],
+      "imageRefs": [],
+      "childCount": 6
+    },
+    {
+      "index": 2,
+      "nodeId": "5:136",
+      "name": "Speakers",
+      "box": {
+        "x": 0,
+        "y": 1660,
+        "width": 1440,
+        "height": 700
+      },
+      "texts": [
+        {
+          "nodeId": "5:126",
+          "name": "Title",
+          "characters": "Speakers",
+          "fontSize": 40,
+          "fontWeight": 800
+        },
+        {
+          "nodeId": "5:128",
+          "name": "Name",
+          "characters": "Ana Ferreira",
+          "fontSize": 20,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "5:131",
+          "name": "Name",
+          "characters": "Tomás Reis",
+          "fontSize": 20,
+          "fontWeight": 700
+        },
+        {
+          "nodeId": "5:134",
+          "name": "Name",
+          "characters": "Lea Novak",
+          "fontSize": 20,
+          "fontWeight": 700
+        }
+      ],
+      "imageRefs": [
+        "d000000000000000000000000000000000000001",
+        "d000000000000000000000000000000000000002",
+        "d000000000000000000000000000000000000003"
+      ],
+      "childCount": 4
+    },
+    {
+      "index": 3,
+      "nodeId": "5:143",
+      "name": "Venue map 3D orbit",
+      "box": {
+        "x": 0,
+        "y": 2360,
+        "width": 1440,
+        "height": 800
+      },
+      "texts": [
+        {
+          "nodeId": "5:142",
+          "name": "Caption",
+          "characters": "Alfândega do Porto, hall B",
+          "fontSize": 18,
+          "fontWeight": 400
+        }
+      ],
+      "imageRefs": [],
+      "childCount": 6
+    },
+    {
+      "index": 4,
+      "nodeId": "5:145",
+      "name": "Footer",
+      "box": {
+        "x": 0,
+        "y": 3160,
+        "width": 1440,
+        "height": 240
+      },
+      "texts": [
+        {
+          "nodeId": "5:144",
+          "name": "Links",
+          "characters": "Code of conduct · Sponsors · Contact",
+          "fontSize": 14,
+          "fontWeight": 400
+        }
+      ],
+      "imageRefs": [],
+      "childCount": 1
+    }
+  ],
+  "colors": [
+    {
+      "name": "Accent/Sky",
+      "hex": "#38bdf8",
+      "source": "style"
+    },
+    {
+      "hex": "#0f172a",
+      "source": "fill"
+    },
+    {
+      "hex": "#334155",
+      "source": "fill"
+    },
+    {
+      "hex": "#f1f5f9",
+      "source": "fill"
+    },
+    {
+      "hex": "#f8fafc",
+      "source": "fill"
+    },
+    {
+      "hex": "#cbd5e1",
+      "source": "fill"
+    },
+    {
+      "hex": "#94a3b8",
+      "source": "fill"
+    },
+    {
+      "hex": "#ffffff",
+      "source": "fill"
+    },
+    {
+      "hex": "#020617",
+      "source": "fill"
+    },
+    {
+      "hex": "#f43f5e",
+      "source": "fill"
+    }
+  ],
+  "textStyles": [
+    {
+      "name": "Label/Kicker",
+      "fontFamily": "Inter",
+      "fontSize": 18,
+      "fontWeight": 600,
+      "lineHeightPx": 25.2
+    },
+    {
+      "name": "Display/XL",
+      "fontFamily": "Space Grotesk",
+      "fontSize": 96,
+      "fontWeight": 800,
+      "lineHeightPx": 134.4
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 18,
+      "fontWeight": 400,
+      "lineHeightPx": 25.2
+    },
+    {
+      "fontFamily": "Space Grotesk",
+      "fontSize": 18,
+      "fontWeight": 700,
+      "lineHeightPx": 25.2
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 20,
+      "fontWeight": 700,
+      "lineHeightPx": 28
+    },
+    {
+      "fontFamily": "Space Grotesk",
+      "fontSize": 40,
+      "fontWeight": 800,
+      "lineHeightPx": 56
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 22,
+      "fontWeight": 400,
+      "lineHeightPx": 30.8
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 16,
+      "fontWeight": 700,
+      "lineHeightPx": 22.4
+    },
+    {
+      "fontFamily": "Inter",
+      "fontSize": 14,
+      "fontWeight": 400,
+      "lineHeightPx": 19.6
+    }
+  ],
+  "images": [
+    {
+      "ref": "render",
+      "nodeId": "5:6",
+      "sectionIndex": null,
+      "role": "render"
+    },
+    {
+      "ref": "d000000000000000000000000000000000000001",
+      "nodeId": "5:127",
+      "sectionIndex": 2,
+      "role": "fill"
+    },
+    {
+      "ref": "d000000000000000000000000000000000000002",
+      "nodeId": "5:130",
+      "sectionIndex": 2,
+      "role": "fill"
+    },
+    {
+      "ref": "d000000000000000000000000000000000000003",
+      "nodeId": "5:133",
+      "sectionIndex": 2,
+      "role": "fill"
+    }
+  ]
+}

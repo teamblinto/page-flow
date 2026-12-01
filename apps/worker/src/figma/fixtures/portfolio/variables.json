@@ -1,0 +1,115 @@
+{
+  "status": 200,
+  "error": false,
+  "meta": {
+    "variableCollections": {
+      "VariableCollectionId:1:1": {
+        "id": "VariableCollectionId:1:1",
+        "name": "Brand",
+        "key": "synthcoll",
+        "defaultModeId": "1:0",
+        "modes": [
+          {
+            "modeId": "1:0",
+            "name": "Light"
+          },
+          {
+            "modeId": "1:1",
+            "name": "Dark"
+          }
+        ],
+        "remote": false,
+        "hiddenFromPublishing": false,
+        "variableIds": ["VariableID:1:2", "VariableID:1:3", "VariableID:1:4", "VariableID:1:5"]
+      }
+    },
+    "variables": {
+      "VariableID:1:2": {
+        "id": "VariableID:1:2",
+        "name": "color/primary",
+        "key": "v1",
+        "variableCollectionId": "VariableCollectionId:1:1",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "1:0": {
+            "r": 0.9176,
+            "g": 0.3451,
+            "b": 0.0471,
+            "a": 1
+          },
+          "1:1": {
+            "r": 0.9843,
+            "g": 0.5725,
+            "b": 0.2353,
+            "a": 1
+          }
+        },
+        "remote": false,
+        "description": "",
+        "hiddenFromPublishing": false,
+        "scopes": ["ALL_SCOPES"]
+      },
+      "VariableID:1:3": {
+        "id": "VariableID:1:3",
+        "name": "color/surface",
+        "key": "v2",
+        "variableCollectionId": "VariableCollectionId:1:1",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "1:0": {
+            "r": 0.9804,
+            "g": 0.9804,
+            "b": 0.9765,
+            "a": 1
+          },
+          "1:1": {
+            "r": 0.1098,
+            "g": 0.098,
+            "b": 0.0902,
+            "a": 1
+          }
+        },
+        "remote": false,
+        "description": "",
+        "hiddenFromPublishing": false,
+        "scopes": ["ALL_SCOPES"]
+      },
+      "VariableID:1:4": {
+        "id": "VariableID:1:4",
+        "name": "spacing/md",
+        "key": "v3",
+        "variableCollectionId": "VariableCollectionId:1:1",
+        "resolvedType": "FLOAT",
+        "valuesByMode": {
+          "1:0": 16,
+          "1:1": 16
+        },
+        "remote": false,
+        "description": "",
+        "hiddenFromPublishing": false,
+        "scopes": ["GAP"]
+      },
+      "VariableID:1:5": {
+        "id": "VariableID:1:5",
+        "name": "color/accent",
+        "key": "v4",
+        "variableCollectionId": "VariableCollectionId:1:1",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "1:0": {
+            "type": "VARIABLE_ALIAS",
+            "id": "VariableID:1:2"
+          },
+          "1:1": {
+            "type": "VARIABLE_ALIAS",
+            "id": "VariableID:1:2"
+          }
+        },
+        "remote": false,
+        "description": "",
+        "hiddenFromPublishing": false,
+        "scopes": ["ALL_SCOPES"]
+      }
+    }
+  }
+}

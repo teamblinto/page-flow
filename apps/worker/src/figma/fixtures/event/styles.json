@@ -1,0 +1,44 @@
+{
+  "status": 200,
+  "error": false,
+  "meta": {
+    "styles": [
+      {
+        "key": "synthkey0000",
+        "file_key": "SynthEventPage03",
+        "node_id": "20:1",
+        "style_type": "FILL",
+        "thumbnail_url": "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/style-0",
+        "name": "Accent/Sky",
+        "description": "",
+        "created_at": "2026-11-01T00:00:00Z",
+        "updated_at": "2026-11-01T00:00:00Z",
+        "sort_position": "a"
+      },
+      {
+        "key": "synthkey0001",
+        "file_key": "SynthEventPage03",
+        "node_id": "20:2",
+        "style_type": "TEXT",
+        "thumbnail_url": "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/style-1",
+        "name": "Display/XL",
+        "description": "",
+        "created_at": "2026-11-01T00:00:00Z",
+        "updated_at": "2026-11-01T00:00:00Z",
+        "sort_position": "a"
+      },
+      {
+        "key": "synthkey0002",
+        "file_key": "SynthEventPage03",
+        "node_id": "20:3",
+        "style_type": "TEXT",
+        "thumbnail_url": "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/style-2",
+        "name": "Label/Kicker",
+        "description": "",
+        "created_at": "2026-11-01T00:00:00Z",
+        "updated_at": "2026-11-01T00:00:00Z",
+        "sort_position": "a"
+      }
+    ]
+  }
+}
