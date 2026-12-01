@@ -122,6 +122,11 @@ describe.skipIf(!url)('/api/me/provider-keys/:provider', () => {
     expect((await put(KEY, 'acme')).status).toBe(404);
   });
 
+  it('does not take the Figma token: that has its own route and check', async () => {
+    expect((await get('figma')).status).toBe(404);
+    expect((await put(KEY, 'figma')).status).toBe(404);
+  });
+
   it('validates, saves and returns only { provider, last4, updatedAt }; the key never leaks', async () => {
     const fetch = provider(200);
     vi.stubGlobal('fetch', fetch);
