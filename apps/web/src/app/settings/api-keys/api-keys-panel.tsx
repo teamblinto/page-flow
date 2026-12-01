@@ -1,12 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { KeyRound } from 'lucide-react';
+import { Frame, KeyRound } from 'lucide-react';
 import type { ProviderKeyInfo } from '@page-flow/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { errorMessage, keyRequest, maskedKey, type Provider } from './api-keys';
+import { errorMessage, type KeyKind, keyRequest, maskedKey, type Provider } from './api-keys';
 
 type Row = { provider: Provider; label: string; saved: ProviderKeyInfo | null };
 
@@ -14,13 +14,64 @@ export function ApiKeysPanel({ rows }: { rows: Row[] }) {
   return (
     <div className="flex flex-col gap-4">
       {rows.map((r) => (
-        <ProviderRow key={r.provider} {...r} />
+        <KeyRow
+          key={r.provider}
+          kind={r.provider}
+          label={r.label}
+          saved={r.saved}
+          copy={{
+            savedPrefix: null,
+            empty: 'No key saved. Runs use the server key.',
+            placeholder: `Paste your ${r.label} API key`,
+            inputLabel: `${r.label} API key`,
+            confirmRemove: `Remove your ${r.label} key? Your runs will use the team’s server key, if any.`,
+          }}
+        />
       ))}
     </div>
   );
 }
 
-function ProviderRow({ provider, label, saved: initial }: Row) {
+/** D29a: the Figma personal access token, saved and checked like a provider key. */
+export function FigmaTokenPanel({ saved }: { saved: ProviderKeyInfo | null }) {
+  return (
+    <KeyRow
+      kind="figma"
+      label="Figma"
+      saved={saved}
+      icon={Frame}
+      copy={{
+        savedPrefix: 'Connected · ',
+        empty: 'Not connected. Imports from Figma need your token.',
+        placeholder: 'Paste your Figma personal access token',
+        inputLabel: 'Figma personal access token',
+        confirmRemove: 'Remove your Figma token? You will not be able to import from Figma.',
+      }}
+    />
+  );
+}
+
+type Copy = {
+  savedPrefix: string | null;
+  empty: string;
+  placeholder: string;
+  inputLabel: string;
+  confirmRemove: string;
+};
+
+function KeyRow({
+  kind,
+  label,
+  saved: initial,
+  copy,
+  icon: Icon = KeyRound,
+}: {
+  kind: KeyKind;
+  label: string;
+  saved: ProviderKeyInfo | null;
+  copy: Copy;
+  icon?: typeof KeyRound;
+}) {
   const [saved, setSaved] = useState(initial);
   const [editing, setEditing] = useState(false);
   // The typed key lives only in this input's state and is cleared as soon as the request ends.
@@ -28,7 +79,7 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const inputId = `key-${provider}`;
+  const inputId = `key-${kind}`;
   const showForm = !saved || editing;
 
   async function run(action: () => Promise<void>) {
@@ -49,7 +100,7 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
     e.preventDefault();
     const apiKey = draft;
     return run(async () => {
-      const info = await keyRequest('PUT', provider, { apiKey });
+      const info = await keyRequest('PUT', kind, { apiKey });
       setSaved(info);
       setEditing(false);
       setNotice('Key checked and saved.');
@@ -57,9 +108,9 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
   };
 
   const remove = () =>
-    window.confirm(`Remove your ${label} key? Your runs will use the team’s server key, if any.`) &&
+    window.confirm(copy.confirmRemove) &&
     run(async () => {
-      await keyRequest('DELETE', provider).catch((err: Error) => {
+      await keyRequest('DELETE', kind).catch((err: Error) => {
         // Already gone (another tab): show the row as empty anyway.
         if (err.message !== 'not_found') throw err;
       });
@@ -72,12 +123,13 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
     <Card className="gap-4">
       <CardHeader className="grid-cols-[auto_1fr] items-center gap-x-3">
         <span className="bg-muted text-muted-foreground row-span-2 flex size-9 items-center justify-center rounded-lg">
-          <KeyRound className="size-4" aria-hidden />
+          <Icon className="size-4" aria-hidden />
         </span>
         <CardTitle>{label}</CardTitle>
         <CardDescription>
           {saved ? (
             <>
+              {copy.savedPrefix}
               <span
                 className="text-foreground font-mono"
                 aria-label={`Key ending in ${saved.last4}`}
@@ -87,7 +139,7 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
               · updated {new Date(saved.updatedAt).toLocaleDateString()}
             </>
           ) : (
-            'No key saved. Runs use the server key.'
+            copy.empty
           )}
         </CardDescription>
       </CardHeader>
@@ -95,7 +147,7 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
         {showForm ? (
           <form onSubmit={(e) => void save(e)} className="flex flex-wrap gap-2">
             <label htmlFor={inputId} className="sr-only">
-              {label} API key
+              {copy.inputLabel}
             </label>
             <Input
               id={inputId}
@@ -104,7 +156,7 @@ function ProviderRow({ provider, label, saved: initial }: Row) {
               spellCheck={false}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder={`Paste your ${label} API key`}
+              placeholder={copy.placeholder}
               maxLength={512}
               aria-invalid={error ? true : undefined}
               className="min-w-48 flex-1 font-mono"

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { errorMessage, maskedKey, PROVIDER_LABELS } from './api-keys';
+import { errorMessage, keyEndpoint, maskedKey, PROVIDER_LABELS } from './api-keys';
 
 describe('API keys settings helpers', () => {
   it('lists the supported providers', () => {
     expect(Object.keys(PROVIDER_LABELS)).toEqual(['anthropic', 'openai']);
+  });
+
+  it('sends the Figma token to its own route and provider keys to theirs', () => {
+    expect(keyEndpoint('figma')).toBe('/api/me/figma-token');
+    expect(keyEndpoint('openai')).toBe('/api/me/provider-keys/openai');
   });
 
   it('masks a saved key down to its last four characters', () => {

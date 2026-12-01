@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getProviderKeyInfo } from '@page-flow/db';
+import { FIGMA_TOKEN_PROVIDER } from '@page-flow/shared';
 import { getSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
-import { ApiKeysPanel } from './api-keys-panel';
+import { ApiKeysPanel, FigmaTokenPanel } from './api-keys-panel';
 import { PROVIDER_LABELS, type Provider } from './api-keys';
 
 export const metadata = { title: 'API keys' };
@@ -15,8 +16,10 @@ export default async function ApiKeysPage() {
   if (!session) redirect('/sign-in?next=/settings/api-keys');
   const providers = Object.keys(PROVIDER_LABELS) as Provider[];
   // Only the masked view ({ provider, last4, updatedAt }) is read; ciphertext never reaches the page.
-  const saved = await Promise.all(
-    providers.map((p) => getProviderKeyInfo(getDb(), session.user.id, p)),
+  const [figma, ...saved] = await Promise.all(
+    [FIGMA_TOKEN_PROVIDER, ...providers].map((p) =>
+      getProviderKeyInfo(getDb(), session.user.id, p),
+    ),
   );
 
   return (
@@ -47,6 +50,19 @@ export default async function ApiKeysPage() {
             saved: saved[i] ?? null,
           }))}
         />
+        <section aria-labelledby="figma-heading" className="flex flex-col gap-3 pt-4">
+          <div className="flex flex-col gap-1">
+            <h2 id="figma-heading" className="text-lg font-semibold tracking-tight">
+              Figma
+            </h2>
+            <p className="text-muted-foreground text-sm">
+              Imports from Figma read the design with your own personal access token (read-only
+              access to files is enough). It is checked with Figma, stored encrypted, and never
+              shown again after saving.
+            </p>
+          </div>
+          <FigmaTokenPanel saved={figma ?? null} />
+        </section>
       </main>
     </div>
   );

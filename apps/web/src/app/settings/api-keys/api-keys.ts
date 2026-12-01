@@ -3,6 +3,12 @@ import type { ProviderKeyInfo } from '@page-flow/shared';
 /** Display names, in the order the settings page lists providers. */
 export const PROVIDER_LABELS = { anthropic: 'Anthropic', openai: 'OpenAI' } as const;
 export type Provider = keyof typeof PROVIDER_LABELS;
+/** The Figma personal access token (D29a) is saved like a provider key, on its own route. */
+export type KeyKind = Provider | 'figma';
+
+/** Where a key is read, saved and removed. */
+export const keyEndpoint = (kind: KeyKind) =>
+  kind === 'figma' ? '/api/me/figma-token' : `/api/me/provider-keys/${kind}`;
 
 /** The only form a saved key is ever shown in. */
 export const maskedKey = (last4: string) => `••••${last4}`;
@@ -21,13 +27,13 @@ export function errorMessage(code: string): string {
   return MESSAGES[code] ?? `Something went wrong (${code}).`;
 }
 
-/** JSON request to /api/me/provider-keys/:provider; throws an Error whose message is the API error code. */
+/** JSON request to a key's endpoint; throws an Error whose message is the API error code. */
 export async function keyRequest(
   method: 'PUT' | 'DELETE',
-  provider: Provider,
+  kind: KeyKind,
   body?: { apiKey: string },
 ): Promise<ProviderKeyInfo | null> {
-  const res = await fetch(`/api/me/provider-keys/${provider}`, {
+  const res = await fetch(keyEndpoint(kind), {
     method,
     headers: { 'content-type': 'application/json' },
     body: body && JSON.stringify(body),

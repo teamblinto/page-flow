@@ -13,6 +13,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import type { FigmaImportView } from '@/lib/figma-imports';
+import { FigmaMappingReview } from './figma-mapping';
 import { approveErrorMessage, type ContrastEvent, contrastRows, parseSpec } from './plan-review';
 import { describe, parseRunEvent, post } from './run-client';
 
@@ -34,7 +36,16 @@ function Swatch({ color, label }: { color: string; label: string }) {
   );
 }
 
-export function PlanPanel({ projectId, plan }: { projectId: string; plan: ProposedPlan | null }) {
+export function PlanPanel({
+  projectId,
+  plan,
+  figmaImport = null,
+}: {
+  projectId: string;
+  plan: ProposedPlan | null;
+  /** The Figma import that produced this plan (D29), shown above its sections; approval is unchanged. */
+  figmaImport?: FigmaImportView | null;
+}) {
   const router = useRouter();
   const [replanning, setReplanning] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -178,6 +189,7 @@ export function PlanPanel({ projectId, plan }: { projectId: string; plan: Propos
           </p>
         ) : (
           <>
+            {figmaImport && <FigmaMappingReview projectId={projectId} figmaImport={figmaImport} />}
             <section aria-labelledby="plan-sections" className="flex flex-col gap-2">
               <h3 id="plan-sections" className="text-muted-foreground text-xs font-medium">
                 Sections ({spec.sections.length})
