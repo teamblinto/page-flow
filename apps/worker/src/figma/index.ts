@@ -54,6 +54,9 @@ export async function fetchFigmaDesign(
   return fetchFigmaDesignWith(ctx.log, opts, figmaDeps(ctx));
 }
 
+/** `PROCESS_TIMEOUT_MS` of jobs/asset-process.ts, which is not imported here (see processImage below). */
+export const FIGMA_PROCESS_TIMEOUT_MS = 2 * 60_000;
+
 /**
  * The production dependencies: global fetch, the project-scoped cache, the BYOK key ring, `insertFigmaAsset` and
  * the intake image processing.
@@ -74,6 +77,8 @@ export function figmaDeps(ctx: Pick<Ctx, 'db'>): FigmaDeps {
     // that imports jobs/run.ts (tests included) would otherwise load it through this one.
     processImage: async (projectId, hostSource) =>
       (await import('../jobs/asset-process.js')).processImage(projectId, hostSource),
+    processTimeoutMs: FIGMA_PROCESS_TIMEOUT_MS,
+    now: Date.now,
     workspacesDir: env.WORKSPACES_DIR,
     workspacesHostDir: env.WORKSPACES_HOST_DIR,
   };
