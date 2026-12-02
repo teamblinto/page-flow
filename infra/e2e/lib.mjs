@@ -9,7 +9,7 @@ import path from 'node:path';
 import { parseArgs, parseEnv } from 'node:util';
 import { deflateSync } from 'node:zlib';
 
-export const PREVIEW_COOKIE = 'pf_preview';
+export const PREVIEW_COOKIE = '__Host-pf_preview';
 
 /** `q('it''s')`: a SQL string literal. Only for values this script made or read back from the database. */
 export const q = (v) => `'${String(v).replaceAll("'", "''")}'`;

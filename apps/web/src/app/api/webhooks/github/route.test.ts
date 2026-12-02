@@ -26,8 +26,9 @@ describe.skipIf(!url)('POST /api/webhooks/github', () => {
     return { projectId: p!.id, slug };
   }
 
-  function push(slug: string, messages: string[]) {
+  function push(slug: string, messages: string[], extra: Record<string, unknown> = {}) {
     const raw = JSON.stringify({
+      ...extra,
       ref: 'refs/heads/main',
       after: 'abc',
       repository: { name: slug, owner: { login: 'acme' } },
@@ -69,6 +70,15 @@ describe.skipIf(!url)('POST /api/webhooks/github', () => {
     await push(slug, ['Version 1\n\nBuilder-Version: 1', 'hotfix from a laptop']);
     expect(await outOfSync(projectId)).toBe(true);
   });
+
+  it.each([['forced'], ['deleted']])(
+    'marks the repo out of sync for a %s push with no commits',
+    async (flag) => {
+      const { projectId, slug } = await repo();
+      await push(slug, [], { [flag]: true });
+      expect(await outOfSync(projectId)).toBe(true);
+    },
+  );
 
   it('rejects a bad signature', async () => {
     const res = await POST(

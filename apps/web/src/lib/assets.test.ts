@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assets, createDb, user } from '@page-flow/db';
@@ -95,6 +95,17 @@ describe.skipIf(!url)('/api/projects/:id/assets', () => {
     expect(await readFile(path.join(assetsDir, row!.path))).toEqual(bytes);
     expect((await stat(path.join(assetsDir, 'processed', projectId))).isDirectory()).toBe(true);
     expect(queue.enqueue).toHaveBeenCalledWith('asset-process', { projectId, assetId: a.id });
+  });
+
+  it('stores a repeated upload once and leaves no temp file behind', async () => {
+    const bytes = Buffer.concat([PNG, Buffer.from(randomUUID())]);
+    await upload(projectId, 'a.png', bytes);
+    const res = await upload(projectId, 'b.png', bytes);
+    expect(res.status).toBe(201);
+    const [a] = (await res.json()).assets;
+    const names = await readdir(path.join(assetsDir, 'raw', projectId));
+    expect(names.filter((n) => n.endsWith('.tmp'))).toEqual([]);
+    expect(names).toContain(`${a.hash}.png`);
   });
 
   it('accepts an SVG for rasterising', async () => {

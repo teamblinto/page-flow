@@ -166,8 +166,8 @@ describe('kit version and image', () => {
     const [opts] = fake.createContainer.mock.calls[0]!;
     expect(opts.HostConfig.Binds).toEqual(['/srv/workspaces/shop:/workspace:ro']);
     expect(opts.HostConfig.LogConfig).toEqual({
-      Type: 'local',
-      Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' },
+      Type: 'json-file',
+      Config: { 'max-size': '1m', 'max-file': '1' },
     });
   });
 

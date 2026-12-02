@@ -42,9 +42,10 @@ export function assertMountDir(slug: string, dir: string) {
 }
 
 // The daemon's default json-file driver has no size cap, and runKitOneShot reads the whole log (P10.7 F3).
+// Capped json-file rather than `local`: Podman's Docker API rejects `local`, and both honour max-size.
 export const KIT_LOG_CONFIG = {
-  Type: 'local',
-  Config: { 'max-size': '1m', 'max-file': '1', compress: 'false' },
+  Type: 'json-file',
+  Config: { 'max-size': '1m', 'max-file': '1' },
 };
 
 /**

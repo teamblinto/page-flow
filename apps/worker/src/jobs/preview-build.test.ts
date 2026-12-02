@@ -154,20 +154,21 @@ describe.skipIf(!url)('preview build', () => {
   );
 
   it.skipIf(real)(
-    'a failed build records the failure and removes the build directory',
+    'a failed build records the failure, removes the build directory and is not retried',
     async () => {
       const { projectId, slug } = await newProject();
       const v1 = await version(projectId, site('broken'));
       fake.runOneShot.mockResolvedValueOnce({ exitCode: 1, output: 'type error' });
 
-      await expect(
-        handlePreviewBuild(ctx, { projectId, versionId: v1.id }, randomUUID()),
-      ).rejects.toThrow(/exited with 1/);
+      // Resolving completes the job: a retry would only rebuild the same broken code.
+      await handlePreviewBuild(ctx, { projectId, versionId: v1.id }, randomUUID());
 
       expect(await readdir(path.join(env.WORKSPACES_DIR, '.builds', slug))).toEqual([]);
       await expect(readdir(path.join(env.PREVIEWS_DIR, slug))).rejects.toThrow(/ENOENT/);
-      const [row] = await db.select().from(deployments).where(eq(deployments.projectId, projectId));
-      expect(row!.status).toBe('failed');
+      const rows = await db.select().from(deployments).where(eq(deployments.projectId, projectId));
+      expect(rows.map((r) => [r.status, r.error])).toEqual([
+        ['failed', 'build exited with 1:\ntype error'],
+      ]);
     },
   );
 

@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -84,7 +85,7 @@ async function findFile(
 export function cacheControlFor(pathname: string, file: string): string {
   if (file.endsWith('.html')) return 'no-cache';
   // Vite emits content-hashed files under /assets/.
-  if (pathname.startsWith('/assets/')) return 'public, max-age=31536000, immutable';
+  if (pathname.startsWith('/assets/')) return 'private, max-age=31536000, immutable'; // previews are access-checked; no shared cache
   return 'public, max-age=0, must-revalidate';
 }
 
@@ -136,7 +137,6 @@ export async function serveStatic(
   res.setHeader('Content-Length', found.size);
   res.writeHead(200);
   if (head) return void res.end();
-  const stream = createReadStream(found.file);
-  stream.on('error', () => res.destroy());
-  stream.pipe(res);
+  // pipeline closes the file if the client disconnects mid-download; pipe() would leak the handle.
+  pipeline(createReadStream(found.file), res, () => undefined);
 }

@@ -90,7 +90,8 @@ describe('checkProbe', () => {
 });
 
 describe('probeScript', () => {
-  it('runs under node and prints a parseable probe', () => {
+  // The probe reads /proc, so it only runs where the containers do.
+  it.skipIf(process.platform !== 'linux')('runs under node and prints a parseable probe', () => {
     const out = execFileSync(process.execPath, ['-e', probeScript({ closed: ['127.0.0.1', 1] })], {
       encoding: 'utf8',
       timeout: 15_000,

@@ -14,7 +14,11 @@ export const POST = route({ body: createProjectBody }, async ({ user, body }) =>
   const project = await createProject(db, { ...body, ownerId: user.id }).catch((err: unknown) => {
     throw isUniqueViolation(err) ? new HttpError(409, 'slug_taken') : err;
   });
-  await enqueue(JOBS.repoCreate, { projectId: project.id });
+  // The project is committed and runs never wait on its repo, so a failed enqueue must not fail creation.
+  // shortcut: nothing re-enqueues repo-create yet, so such a project has no repo until it is queued by hand.
+  await enqueue(JOBS.repoCreate, { projectId: project.id }).catch((err: unknown) =>
+    console.error('repo-create enqueue failed', { projectId: project.id, err }),
+  );
   await audit(db, {
     actorId: user.id,
     action: 'project.create',

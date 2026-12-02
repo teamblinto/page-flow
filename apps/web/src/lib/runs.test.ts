@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   aiModels,
@@ -11,6 +11,7 @@ import {
   createDb,
   deleteProviderKey,
   messages,
+  runEvents,
   runs,
   setProviderKey,
   user,
@@ -140,6 +141,28 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
     expect(row).toMatchObject({ kind: 'intake', input: { text: 'Acme', assetIds: [assetId] } });
     expect(holder.enqueue).toHaveBeenCalledWith('run', { runId });
     await db.update(runs).set({ status: 'succeeded' }).where(eq(runs.id, runId));
+  });
+
+  it('fails the run when the enqueue throws, so the next run is not blocked', async () => {
+    holder.enqueue.mockRejectedValueOnce(new Error('queue down'));
+    const res = await send({ kind: 'plan' });
+    expect(res.status).toBe(500);
+    const [row] = await db
+      .select()
+      .from(runs)
+      .where(eq(runs.projectId, projectId))
+      .orderBy(desc(runs.createdAt))
+      .limit(1);
+    expect(row).toMatchObject({ status: 'failed', error: 'the run could not be queued' });
+    const events = await db.select().from(runEvents).where(eq(runEvents.runId, row!.id));
+    expect(events.map((e) => e.type)).toEqual(['error', 'status', 'done']);
+
+    const next = await send({ kind: 'plan' });
+    expect(next.status).toBe(201);
+    await db
+      .update(runs)
+      .set({ status: 'succeeded' })
+      .where(eq(runs.id, (await next.json()).runId));
   });
 
   it.each([

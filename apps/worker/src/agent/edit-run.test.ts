@@ -708,7 +708,8 @@ describe.skipIf(!url)('edit run', () => {
   });
 
   // P10.7 F1: a project container that swapped theme.css for a symlink must not get the worker's env into the prompt.
-  it('refuses a workspace holding a symlink before any model call and resets it', async () => {
+  // Every edit now rebuilds the workspace from the base version first, so the planted link is gone before any read.
+  it('replaces a planted symlink with the base version before any model call', async () => {
     const model = new MockLanguageModelV4({ doStream: [step(['finish', { summary: 'x' }])] });
     fake.resolveModel.mockResolvedValue({ record, model });
     const { projectId, runId, root } = await setup('Change the headline');
@@ -720,10 +721,9 @@ describe.skipIf(!url)('edit run', () => {
     await handleRun(ctx, { runId }, new AbortController().signal);
 
     const o = await outcome(projectId, runId);
-    expect(o.run).toMatchObject({ status: 'failed' });
-    expect(o.run.error).toMatch(/symlink/);
-    expect(model.doStreamCalls).toHaveLength(0);
+    expect(o.versions).toHaveLength(1);
     expect(JSON.stringify(o.payloads)).not.toContain('leak');
+    expect(JSON.stringify(model.doStreamCalls)).not.toContain('leak');
     await expectBaseWorkspace(projectId, root);
   });
 

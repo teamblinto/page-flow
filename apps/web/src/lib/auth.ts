@@ -12,6 +12,20 @@ export function emailAllowed(rule: string, email: string): boolean {
   return rules(rule).some((r) => (r.includes('@') ? e === r : e.endsWith(`@${r}`)));
 }
 
+/**
+ * The Google sign-in check: an address admitted by a domain rule also needs the id token's `hd`
+ * (Workspace hosted domain) to be that domain, so a personal Google account on a workspace address
+ * is refused. Exact-account rules need no `hd`.
+ */
+export function googleProfileAllowed(rule: string, email: string, hd: unknown): boolean {
+  const e = email.toLowerCase();
+  return rules(rule).some((r) =>
+    r.includes('@')
+      ? e === r
+      : e.endsWith(`@${r}`) && typeof hd === 'string' && hd.toLowerCase() === r,
+  );
+}
+
 const rules = (rule: string) =>
   rule
     .toLowerCase()
@@ -47,11 +61,17 @@ function createAuth() {
       schema: { user, session, account, verification },
     }),
     socialProviders: {
-      // `hd` is sent as a hint and Better Auth also checks the id token's hd claim.
+      // `hd` is sent as a hint; mapProfileToUser enforces it per rule on the verified id token.
       google: {
         clientId: e.GOOGLE_CLIENT_ID,
         clientSecret: e.GOOGLE_CLIENT_SECRET,
         hd,
+        // An empty email makes Better Auth refuse the sign-in (email_not_found) before any user or session exists.
+        mapProfileToUser: async (p) => {
+          if (googleProfileAllowed(e.GOOGLE_WORKSPACE_DOMAIN, p.email ?? '', p.hd)) return {};
+          await refused(null);
+          return { email: '' };
+        },
       },
     },
     databaseHooks: {
@@ -99,6 +119,8 @@ export function getAuth(): Auth {
   return (g.__pfAuth ??= createAuth());
 }
 
+/** The signed-in session, or null; a user since removed from GOOGLE_WORKSPACE_DOMAIN gets null. */
 export async function getSession(headers: Headers) {
-  return getAuth().api.getSession({ headers });
+  const s = await getAuth().api.getSession({ headers });
+  return s && emailAllowed(env().GOOGLE_WORKSPACE_DOMAIN, s.user.email) ? s : null;
 }

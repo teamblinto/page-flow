@@ -538,15 +538,19 @@ describe('fetchFigmaDesign', () => {
     expect(await readdir(path.join(dirs.workspaces)).catch(() => [])).not.toContain('etc');
   });
 
-  it('creates the job folder 0700 under the workspaces root', async () => {
-    const fx = loadFigmaFixture('event');
-    const h = await harness(fx);
-    let mode = 0;
-    fake.runOneShot.mockImplementationOnce(async () => {
-      mode = (await stat(path.join(dirs.workspaces, '.figma', h.opts.jobId))).mode & 0o777;
-      return { exitCode: 1, output: '', stdout: '' };
-    });
-    await run(h).catch(() => undefined);
-    expect(mode).toBe(0o700);
-  });
+  // Windows has no POSIX mode bits.
+  it.skipIf(process.platform === 'win32')(
+    'creates the job folder 0700 under the workspaces root',
+    async () => {
+      const fx = loadFigmaFixture('event');
+      const h = await harness(fx);
+      let mode = 0;
+      fake.runOneShot.mockImplementationOnce(async () => {
+        mode = (await stat(path.join(dirs.workspaces, '.figma', h.opts.jobId))).mode & 0o777;
+        return { exitCode: 1, output: '', stdout: '' };
+      });
+      await run(h).catch(() => undefined);
+      expect(mode).toBe(0o700);
+    },
+  );
 });

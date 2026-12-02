@@ -114,7 +114,7 @@ export function parsePreviewHost(host: string, rootDomain: string):
   | { kind: 'preview'; slug: string; version: number | null }   // <slug>--v42.preview.<root> → version 42
   | null;                                                       // strips :port, case-insensitive
 
-export const PREVIEW_COOKIE = 'pf_preview';
+export const PREVIEW_COOKIE = '__Host-pf_preview';
 export const PREVIEW_TOKEN_PARAM = 'pf_token';   // team-member token from /api/preview-auth
 export const SHARE_TOKEN_PARAM = 'pf_share';     // client share link token
 export type PreviewTokenPayload = { slug: string; sub: string; exp: number /* unix seconds */ };
@@ -550,9 +550,9 @@ A member imports one Figma design frame; the worker fetches it with that member'
 
 ## Preview access flow
 
-1. Gateway gets a request for a private host without a valid `pf_preview` cookie → 302 to `${APP_URL}/api/preview-auth?host=<host>&path=<path>`.
+1. Gateway gets a request for a private host without a valid `__Host-pf_preview` cookie → 302 to `${APP_URL}/api/preview-auth?host=<host>&path=<path>`.
 2. Web checks the session and the user's membership in the project with that slug, then 302s to `https://<host><path>?pf_token=<signed token, 5 min>`.
-3. Gateway verifies the token, sets a host-only `pf_preview` cookie (`Secure; HttpOnly; SameSite=None; Path=/`, so it works in the builder iframe), and 302s to the URL without the token.
+3. Gateway verifies the token, sets a host-only `__Host-pf_preview` cookie (`Secure; HttpOnly; SameSite=None; Path=/`, so it works in the builder iframe), and 302s to the URL without the token.
 4. Client share links: `?pf_share=<opaque token>`; the gateway looks up `share_links.token_hash`, checks project, `revoked_at` and `expires_at`, then sets the same cookie (signed by the gateway, `sub = share:<linkId>`). Until D27 is decided, that cookie is valid on every preview host of the project: the latest (`<slug>.preview`) and every `<slug>--v<n>.preview` (P10.7 F2).
 5. Public previews (`projects.preview_public = true`) skip the check. Dev hosts are always private.
 

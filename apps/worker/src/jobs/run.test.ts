@@ -158,13 +158,16 @@ describe.skipIf(!url)('handleRun failure', () => {
 
   it('keeps the run failure and releases the lease when the reset fails', async () => {
     const { projectId, versionId, runId } = await setup();
-    // A manifest path the materialiser rejects makes resetWorkspace throw.
-    const [row] = await db.select().from(versions).where(eq(versions.id, versionId));
-    await db
-      .update(versions)
-      .set({ manifest: { ...row!.manifest, 'src/../evil.ts': row!.manifest['src/a.ts']! } })
-      .where(eq(versions.id, versionId));
-    failingAgent();
+    // A manifest path the materialiser rejects makes resetWorkspace throw; set during the run, so the reset
+    // before the agent still works.
+    agent.runEditAgent.mockImplementationOnce(async () => {
+      const [row] = await db.select().from(versions).where(eq(versions.id, versionId));
+      await db
+        .update(versions)
+        .set({ manifest: { ...row!.manifest, 'src/../evil.ts': row!.manifest['src/a.ts']! } })
+        .where(eq(versions.id, versionId));
+      throw new Error('agent exploded');
+    });
     log.error.mockClear();
 
     await handleRun(ctx, { runId }, new AbortController().signal);
