@@ -233,8 +233,8 @@ describe('fetchFigmaDesign', () => {
         expect(r.url).not.toContain(TOKEN);
       }
     }
-    // The version check comes first, with the user's token.
-    expect(h.requests[0]!.endpoint).toBe('file');
+    // The node tree comes first, with the user's token: it re-checks access and carries the version.
+    expect(h.requests[0]!.endpoint).toBe('nodes');
     // The intake container saw the download read-only and could write only the project's processed folder.
     for (const [o] of fake.runOneShot.mock.calls as [Record<string, unknown>][]) {
       expect(o).toMatchObject({
@@ -261,16 +261,17 @@ describe('fetchFigmaDesign', () => {
     expect(apiCalls(h).some((r) => r.url.includes(fx.parsedUrl.fileKey))).toBe(false);
   });
 
-  it('makes only the version call when the cache holds this version', async () => {
+  it('makes only the node-tree call when the cache holds its version', async () => {
     const fx = loadFigmaFixture('portfolio');
     const cache = new Map<string, unknown>();
     const projectId = randomUUID();
     await run(await harness(fx, { cache, projectId }));
-    expect(cache.size).toBe(5);
+    expect(cache.size).toBe(4); // styles, variables, renders, image fills; the node tree is never cached
+    expect([...cache.keys()].every((k) => k.includes(fx.version))).toBe(true);
 
     const h = await harness(fx, { cache, projectId });
     const out = await run(h);
-    expect(apiCalls(h).map((r) => r.endpoint)).toEqual(['file']);
+    expect(apiCalls(h).map((r) => r.endpoint)).toEqual(['nodes']);
     expect(out.design).toEqual(fx.expected);
   });
 
@@ -298,7 +299,7 @@ describe('fetchFigmaDesign', () => {
           : undefined,
     });
     await run(h);
-    expect(apiCalls(h).map((r) => r.endpoint)).toEqual(['file', 'renders']);
+    expect(apiCalls(h).map((r) => r.endpoint)).toEqual(['nodes', 'renders']);
     expect(renderDownloads).toBe(2);
   });
 
@@ -361,39 +362,144 @@ describe('fetchFigmaDesign', () => {
     await jobDirGone(h);
   });
 
-  it('fails image_failed when the render download is redirected, without following it', async () => {
+  it('goes on without the render when its download is redirected, without following it', async () => {
     const fx = loadFigmaFixture('saas-landing');
     const h = await harness(fx, {
       respond: (r) =>
-        r.endpoint === 'download'
+        r.endpoint === 'download' && r.url.includes('render')
           ? new Response(null, { status: 302, headers: { location: 'https://evil.example/x' } })
           : undefined,
     });
-    expect(await failure(run(h))).toBe('image_failed');
-    expect(h.requests.filter((r) => r.endpoint === 'download')).toHaveLength(1);
+    const out = await run(h);
+    expect(out.render).toBeNull();
+    expect(out.design).toEqual(fx.expected);
+    expect(h.requests.filter((r) => r.url.includes('render'))).toHaveLength(1);
+    expect(h.log.warn).toHaveBeenCalledWith({ render: 'failed' }, 'figma render omitted');
     await jobDirGone(h);
   });
 
-  it('fails image_failed when the render cannot be processed, and removes the job folder', async () => {
+  it('goes on without the render when it cannot be processed, and removes the job folder', async () => {
     intakeContainer({ fail: () => true });
     const fx = loadFigmaFixture('event');
     const h = await harness(fx);
-    const err = await run(h).catch((e: unknown) => e);
-    expect((err as FigmaFetchError).code).toBe('image_failed');
+    const out = await run(h);
+    expect(out.render).toBeNull();
+    expect(out.images).toEqual({});
     await jobDirGone(h);
-    expectCleanLogs(h, fx, err);
+    expectCleanLogs(h, fx);
   });
 
-  it('fails too_large for more than eight sections, before any image call', async () => {
+  it('goes on without the render when Figma made none or the render call fails, caching no failure', async () => {
+    const fx = loadFigmaFixture('portfolio');
+    (fx.answers.renders.body as { images: Record<string, string | null> }).images[fx.nodeId] = null;
+    const h = await harness(fx);
+    const out = await run(h);
+    expect(out.render).toBeNull();
+    expect(Object.keys(out.images).length).toBeGreaterThan(0);
+    expect(h.requests.some((r) => r.url.includes('render'))).toBe(false);
+    expect(h.log.warn).toHaveBeenCalledWith({ render: 'none' }, 'figma render omitted');
+
+    const failing = loadFigmaFixture('portfolio');
+    failing.answers.renders = { status: 500, body: { status: 500, err: 'Render timeout' } };
+    const h2 = await harness(failing);
+    expect((await run(h2)).render).toBeNull();
+    expect([...h2.cache.keys()].some((k) => k.includes('"renders"'))).toBe(false);
+  });
+
+  it.each([400, 403, 404])(
+    'reads no styles when the styles call answers %i, and caches that',
+    async (status) => {
+      const fx = loadFigmaFixture('saas-landing');
+      fx.answers.styles = { status, body: { status, error: true } };
+      const cache = new Map<string, unknown>();
+      const h = await harness(fx, { cache });
+      const out = await run(h);
+      expect(out.design.colors.some((c) => c.source === 'style')).toBe(false);
+      expect(out.design.textStyles.some((t) => t.name !== undefined)).toBe(false);
+      expect(out.design.sections).toEqual(fx.expected.sections);
+      expect([...cache.entries()].find(([k]) => k.includes('"styles"'))?.[1]).toEqual({
+        meta: { styles: [] },
+      });
+    },
+  );
+
+  it('keeps the first image fills up to the cap and logs only counts', async () => {
+    const fx = loadFigmaFixture('portfolio');
+    const fills = fx.expected.images.filter((i) => i.role === 'fill').map((i) => i.ref);
+    expect(fills.length).toBeGreaterThan(2);
+    const h = await harness(fx, { limits: { maxImages: 3 } });
+    const out = await run(h);
+    expect(out.design.images.map((i) => i.ref)).toEqual(['render', ...fills.slice(0, 2)]);
+    for (const ref of Object.keys(out.images)) expect(fills.slice(0, 2)).toContain(ref);
+    expect(h.log.warn).toHaveBeenCalledWith(
+      { mergedSections: 0, droppedFills: fills.length - 2 },
+      'figma design trimmed to the caps',
+    );
+    expectCleanLogs(h, fx);
+  });
+
+  it('merges the sections past the cap into the last one instead of failing', async () => {
     const fx = loadFigmaFixture('saas-landing');
     const frame = (
       fx.answers.nodes.body as { nodes: Record<string, { document: { children: object[] } }> }
     ).nodes[fx.nodeId]!.document;
-    const hero = frame.children.find((c) => (c as { name: string }).name === 'Hero')!;
-    for (let i = 0; i < 4; i++) frame.children.push({ ...hero, id: `9:${i}` });
+    const n = fx.expected.sections.length;
+    const footer = fx.expected.sections[n - 1]!;
+    const last = frame.children.find((c) => (c as { id: string }).id === footer.nodeId) as {
+      absoluteBoundingBox: { x: number; y: number; width: number; height: number };
+    };
+    // Copies of the footer, each 1000 px below the one before, so they sort after it: two over the cap.
+    for (let i = 0; i < FIGMA_LIMITS.maxSections + 2 - n; i++)
+      frame.children.push({
+        ...last,
+        id: `9:${i}`,
+        absoluteBoundingBox: {
+          ...last.absoluteBoundingBox,
+          y: last.absoluteBoundingBox.y + (i + 1) * 1000,
+        },
+      });
     const h = await harness(fx);
-    expect(await failure(run(h))).toBe('too_large');
-    expect(apiCalls(h).map((r) => r.endpoint)).toEqual(['file', 'nodes']);
+    const out = await run(h);
+    expect(out.design.sections).toHaveLength(FIGMA_LIMITS.maxSections);
+    // The last three copies became one section: their texts, and a box spanning all three.
+    const merged = out.design.sections.at(-1)!;
+    expect(merged.texts).toHaveLength(footer.texts.length * 3);
+    expect(merged.box.height).toBe(footer.box.height + 2 * 1000);
+    expect(h.log.warn).toHaveBeenCalledWith(
+      { mergedSections: 2, droppedFills: 0 },
+      'figma design trimmed to the caps',
+    );
+  });
+
+  it('reads a frame whose only child is a wrapper through it, as often as that holds', async () => {
+    const fx = loadFigmaFixture('saas-landing');
+    const frame = (
+      fx.answers.nodes.body as {
+        nodes: Record<string, { document: { children: object[]; absoluteBoundingBox: object } }>;
+      }
+    ).nodes[fx.nodeId]!.document;
+    const wrap = (children: object[], id: string) => ({
+      id,
+      name: 'Wrapper',
+      type: 'FRAME',
+      absoluteBoundingBox: frame.absoluteBoundingBox,
+      children,
+    });
+    frame.children = [wrap([wrap(frame.children, '9:1')], '9:2')];
+    const out = await run(await harness(fx));
+    expect(out.design.sections).toEqual(fx.expected.sections);
+  });
+
+  it('refuses a page (CANVAS) link with fixed text, before any other call', async () => {
+    const fx = loadFigmaFixture('event');
+    (fx.answers.nodes.body as { nodes: Record<string, { document: { type: string } }> }).nodes[
+      fx.nodeId
+    ]!.document.type = 'CANVAS';
+    const h = await harness(fx);
+    const err = await run(h).catch((e: unknown) => e);
+    expect((err as FigmaFetchError).code).toBe('not_a_frame');
+    expect((err as Error).message).toBe('Select a single frame, not a page.');
+    expect(apiCalls(h).map((r) => r.endpoint)).toEqual(['nodes']);
   });
 
   it.each([
@@ -448,9 +554,9 @@ describe('fetchFigmaDesign', () => {
     expect(await failure(run(await harness(fx)))).toBe('not_found');
   });
 
-  it('fails unauthorized when the version check is refused, before anything else', async () => {
+  it('fails unauthorized when the node tree is refused, before anything else', async () => {
     const fx = loadFigmaFixture('event');
-    fx.answers.file = { status: 403, body: { status: 403, err: 'Invalid token' } };
+    fx.answers.nodes = { status: 403, body: { status: 403, err: 'Invalid token' } };
     const h = await harness(fx);
     expect(await failure(run(h))).toBe('unauthorized');
     expect(h.requests).toHaveLength(1);
@@ -460,7 +566,7 @@ describe('fetchFigmaDesign', () => {
     const fx = loadFigmaFixture('event');
     const h = await harness(fx, {
       respond: (r, n) =>
-        r.endpoint === 'nodes' && n === 2 ? new Response('', { status: 429 }) : undefined,
+        r.endpoint === 'nodes' && n === 1 ? new Response('', { status: 429 }) : undefined,
     });
     await run(h);
     expect(apiCalls(h).filter((r) => r.endpoint === 'nodes')).toHaveLength(2);

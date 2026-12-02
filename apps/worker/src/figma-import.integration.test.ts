@@ -344,12 +344,13 @@ describe.skipIf(!url)('Figma import across fetch, mapping, generate and follow-u
       // Layer names never reach the message (texts do, as data).
       expect(msg!.content).not.toContain('</script>');
 
-      // 3. A re-import of the unchanged file: one Figma API call (the version), the rest from the project's cache.
+      // 3. A re-import of the unchanged file: one Figma API call (the node tree, with the version), the rest from
+      // the project's cache.
       await db.update(runs).set({ status: 'failed' }).where(eq(runs.id, edits[0]!.id));
       const second = await importFixture(projectId, fx);
       expect(
         second.requests.filter((r) => r.endpoint !== 'download').map((r) => r.endpoint),
-      ).toEqual(['file']);
+      ).toEqual(['nodes']);
       const imports = await db
         .select()
         .from(figmaImports)

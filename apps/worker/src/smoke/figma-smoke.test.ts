@@ -46,7 +46,7 @@ describe('figma smoke', () => {
       expect(lines[0]).toMatch(
         new RegExp(
           `^figma smoke passed: sections=${fx.expected.sections.length} texts=\\d+ images=${fx.expected.images.length} ` +
-            `colors=${fx.expected.colors.length} textStyles=\\d+ variables=(available|unavailable) fillUrls=\\d+ ` +
+            `colors=${fx.expected.colors.length} textStyles=\\d+ styles=available variables=(available|unavailable) fillUrls=\\d+ ` +
             `renderBytes=[1-9]\\d* requests=\\d+$`,
         ),
       );
@@ -58,7 +58,7 @@ describe('figma smoke', () => {
       );
       // Every endpoint once, plus the render download; the token only ever goes to the API.
       expect(requests.map((r) => r.endpoint).sort()).toEqual(
-        ['download', 'file', 'image_fills', 'nodes', 'renders', 'styles', 'variables'].sort(),
+        ['download', 'image_fills', 'nodes', 'renders', 'styles', 'variables'].sort(),
       );
       for (const r of requests)
         expect(r.headers.get('x-figma-token')).toBe(r.endpoint === 'download' ? null : TOKEN);

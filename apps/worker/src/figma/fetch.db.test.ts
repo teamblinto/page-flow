@@ -134,7 +134,6 @@ describe.skipIf(!url)('fetchFigmaDesign with the database', () => {
     const rows = await db.select().from(figmaCache).where(eq(figmaCache.projectId, projectId));
     expect(rows.map((r) => r.kind).sort()).toEqual([
       'image_fills',
-      'nodes',
       'renders',
       'styles',
       'variables',
@@ -155,11 +154,11 @@ describe.skipIf(!url)('fetchFigmaDesign with the database', () => {
       createdBy: userId,
     });
 
-    // Same project, same version: one Figma call, and the same asset rows come back.
+    // Same project, same version: one Figma call (the node tree), and the same asset rows come back.
     const second = run(projectId);
     const again = await second.p;
     expect(second.requests.filter((r) => r.endpoint !== 'download').map((r) => r.endpoint)).toEqual(
-      ['file'],
+      ['nodes'],
     );
     expect(again.render.assetId).toBe(out.render.assetId);
     expect(

@@ -13,7 +13,7 @@ Each folder is one frame:
 | `event`        | Hero, a custom-looking schedule timeline, speakers, a "venue map 3D orbit" that matches no kit section, footer; a branch URL | 404                    |
 
 Files per folder: `fixture.json` (the pasted URL, non-200 statuses, download URL → PNG name in `../pngs.json`),
-`file.json` (`GET /v1/files/:key?depth=1`), `nodes.json`, `renders.json` (`GET /v1/images/:key`), `image-fills.json`
+`nodes.json` (`GET /v1/files/:key/nodes?ids=`, which also carries the file `version`), `renders.json` (`GET /v1/images/:key`), `image-fills.json`
 (`GET /v1/files/:key/images`), `styles.json`, `variables.json` (`GET /v1/files/:key/variables/local`) and
 `expected.json` (the `FigmaDesign` the fetch returns).
 

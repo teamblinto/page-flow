@@ -21,6 +21,7 @@ import {
   user,
 } from '@page-flow/db';
 import {
+  FIGMA_LIMITS,
   figmaAssetPath,
   JOBS,
   type FigmaCustomSections,
@@ -57,8 +58,11 @@ const spec: PageSpec = {
 describe('customComponentName', () => {
   it('names a section from its index only', () => {
     expect(customComponentName(0)).toBe('CustomSection1');
-    expect(customComponentName(7)).toBe('CustomSection8');
-    for (const bad of [-1, 8, 1.5, Number.NaN]) expect(() => customComponentName(bad)).toThrow();
+    expect(customComponentName(FIGMA_LIMITS.maxSections - 1)).toBe(
+      `CustomSection${FIGMA_LIMITS.maxSections}`,
+    );
+    for (const bad of [-1, FIGMA_LIMITS.maxSections, 1.5, Number.NaN])
+      expect(() => customComponentName(bad)).toThrow();
   });
 });
 

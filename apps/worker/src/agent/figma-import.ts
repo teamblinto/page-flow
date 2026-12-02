@@ -124,7 +124,9 @@ export async function runFigmaImport(opts: {
   )
     throw new Error(FIGMA_FETCH_MESSAGES.invalid_response);
   const design = parsed.data;
-  const render = await readFigmaRender(env.ASSETS_DIR, run.projectId, fetched.render);
+  const render = fetched.render
+    ? await readFigmaRender(env.ASSETS_DIR, run.projectId, fetched.render)
+    : null;
 
   let tokens = 0;
   let cost = 0;
@@ -172,7 +174,7 @@ export async function runFigmaImport(opts: {
     version: design.version,
     mapping,
     customSections: figmaCustomSections(design, mapping, fetched.images),
-    renderAssetId: fetched.render.assetId,
+    renderAssetId: fetched.render?.assetId ?? null,
     createdBy: run.createdBy,
   }).catch(async (err: unknown) => {
     // A spec without its mapping would show as an ordinary plan; drop it so the import fails as a whole.

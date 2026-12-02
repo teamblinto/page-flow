@@ -23,7 +23,7 @@ export const FIGMA_LIMITS = {
   maxJsonBytes: 20 * 1024 * 1024,
   maxImages: 30,
   maxImageBytes: 20 * 1024 * 1024,
-  maxSections: 8,
+  maxSections: 12,
   maxRetryAfterSec: 60,
   max429Retries: 3,
   maxTokensJsonChars: 65_536,
@@ -199,21 +199,13 @@ export const figmaNodeSchema: z.ZodType<FigmaNode> = z.object({
   styles: capRecord(z.string().max(64), z.string().max(256), 16).optional(),
 });
 
-/** `GET /v1/files/:key?depth=1`: the cheap call that re-checks access and reads the current version (D29d). */
-export const figmaFileVersionSchema = z.object({
-  name: figmaName,
-  version: z.string().min(1).max(128),
-  lastModified: z.string().max(64),
-});
-export type FigmaFileVersion = z.infer<typeof figmaFileVersionSchema>;
-
 const figmaNodesInner = z.object({
   name: figmaName,
   version: z.string().min(1).max(128),
   nodes: capRecord(figmaId, z.object({ document: figmaNodeSchema }).nullable(), 50),
 });
 
-/** `GET /v1/files/:key/nodes?ids=`. Depth and node count are capped (FIGMA_NODE_LIMITS) before the tree is parsed. */
+/** `GET /v1/files/:key/nodes?ids=`: the first call of every import; its `version` keys the cache (D29d). Depth and node count are capped (FIGMA_NODE_LIMITS) before the tree is parsed. */
 export const figmaNodesResponseSchema = z
   .unknown()
   .superRefine((v, ctx) => {

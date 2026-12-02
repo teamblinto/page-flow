@@ -1,6 +1,6 @@
 // D29g: after `generate` writes v1 from the kit sections of an imported spec, one `edit` run builds the sections that
 // matched no kit component. The existing edit agent, its tools, guardrails, checks and budgets do the work.
-import { and, eq } from 'drizzle-orm';
+import { and, eq, not, or, sql, type SQL } from 'drizzle-orm';
 import {
   assets,
   clearFigmaImportCustomRun,
@@ -28,8 +28,23 @@ export function customComponentName(index: number): string {
   return `CustomSection${index + 1}`;
 }
 
+/** How every follow-up request starts; it marks the message that later runs must not replay (D30). */
+export const CUSTOM_RUN_MARKER = 'Started automatically by the Figma import:';
+
+/**
+ * D30: a follow-up's request carries Figma text, so it is the request of its own run (or that run's retry, which
+ * copies it) and never history for any other run or the chat summary. `runId` is the run being built, if any.
+ */
+export function replayableMessage(runId?: string): SQL {
+  const request = and(
+    eq(messages.role, 'user'),
+    sql`starts_with(${messages.content}, ${CUSTOM_RUN_MARKER})`,
+  )!;
+  return runId ? or(not(request), eq(messages.runId, runId))! : not(request);
+}
+
 /** The fixed instruction of the follow-up edit run; the sections follow it as JSON data. */
-export const CUSTOM_RUN_INSTRUCTION = `Started automatically by the Figma import: build the frame sections that match no kit component.
+export const CUSTOM_RUN_INSTRUCTION = `${CUSTOM_RUN_MARKER} build the frame sections that match no kit component.
 For each entry of the JSON below:
 1. Create one React component with create_file at its "file" path, exporting a function component named as in "component". Style it with Tailwind classes and the theme tokens in src/theme.css; use the section's texts and only its "/assets/..." image paths. No network calls, no eval, no third-party scripts.
 2. Import it into src/App.tsx and render it right after the kit section in "insertAfter" (its position among the sections in src/App.tsx, counted from 0, and its component; null means before the first section). Entries with the same "insertAfter" go in the order listed. Do not change the kit sections.

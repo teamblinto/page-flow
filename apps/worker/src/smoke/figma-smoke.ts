@@ -13,7 +13,6 @@ import {
   FIGMA_LIMITS,
   FIGMA_NODE_LIMITS,
   figmaApiFileKey,
-  figmaFileVersionSchema,
   figmaImageFillsResponseSchema,
   figmaLocalVariablesResponseSchema,
   figmaNodesResponseSchema,
@@ -68,6 +67,7 @@ export type SmokeReport = {
   images: number;
   colors: number;
   textStyles: number;
+  styles: 'available' | 'unavailable';
   variables: 'available' | 'unavailable';
   fillUrls: number;
   renderBytes: number;
@@ -99,7 +99,6 @@ export async function smoke(opts: {
     return v;
   };
 
-  const file = required(await client.get('file', figmaPaths.file(fileKey), figmaFileVersionSchema));
   const nodes = required(
     await client.get('nodes', figmaPaths.nodes(fileKey, nodeId), figmaNodesResponseSchema, {
       precheck: precheckNodes,
@@ -107,9 +106,9 @@ export async function smoke(opts: {
   );
   const frame = nodes.nodes[nodeId]?.document;
   if (!frame) throw new FigmaFetchError('not_found');
-  const styles = required(
-    await client.get('styles', figmaPaths.styles(fileKey), figmaStylesResponseSchema),
-  );
+  const styles = await client.get('styles', figmaPaths.styles(fileKey), figmaStylesResponseSchema, {
+    absentOn: [400, 403, 404],
+  });
   const variables = await client.get(
     'variables',
     figmaPaths.variables(fileKey),
@@ -119,7 +118,7 @@ export async function smoke(opts: {
   const design = normalizeFigmaDesign({
     fileKey,
     nodeId,
-    version: file.version,
+    version: nodes.version,
     frame,
     styles,
     variables,
@@ -155,6 +154,7 @@ export async function smoke(opts: {
       images: design.images.length,
       colors: design.colors.length,
       textStyles: design.textStyles.length,
+      styles: styles ? 'available' : 'unavailable',
       variables: variables ? 'available' : 'unavailable',
       fillUrls: fillUrls.length,
       renderBytes: dl.size,
@@ -189,7 +189,7 @@ export async function main(
     });
     console.log(
       `figma smoke passed: sections=${r.sections} texts=${r.texts} images=${r.images} colors=${r.colors} ` +
-        `textStyles=${r.textStyles} variables=${r.variables} fillUrls=${r.fillUrls} ` +
+        `textStyles=${r.textStyles} styles=${r.styles} variables=${r.variables} fillUrls=${r.fillUrls} ` +
         `renderBytes=${r.renderBytes} requests=${r.requests}`,
     );
     return 0;
