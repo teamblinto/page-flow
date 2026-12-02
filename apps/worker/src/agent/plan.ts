@@ -150,7 +150,7 @@ export type Caller = {
 
 /**
  * Structured-output calls with no tools, shared by plan and the Figma import (D29f). Every call counts against
- * `maxCalls` (≤ MAX_STEPS) and the run budget; each answer is checked in code and repaired once with its errors, and
+ * `maxCalls` (≤ `ceiling`, default MAX_STEPS) and the run budget; each answer is checked in code and repaired once with its errors, and
  * repairs across the run stop at MAX_REPAIRS. `what` names the run in errors and logs.
  */
 export function createAsker(opts: {
@@ -160,10 +160,13 @@ export function createAsker(opts: {
   log: Pick<Logger, 'warn'>;
   signal: AbortSignal;
   maxCalls?: number | undefined;
+  /** The highest `maxCalls` may go; MAX_STEPS unless the caller needs more (the Figma import). */
+  ceiling?: number;
   budget: { maxTokens: number; maxCost: number };
 }) {
   const { emit, signal, budget, what } = opts;
-  const maxCalls = Math.min(opts.maxCalls ?? MAX_STEPS, MAX_STEPS);
+  const ceiling = opts.ceiling ?? MAX_STEPS;
+  const maxCalls = Math.min(opts.maxCalls ?? ceiling, ceiling);
   let calls = 0;
   let repairs = 0;
   let tokens = 0;

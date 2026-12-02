@@ -56,10 +56,19 @@ export default async function ApiKeysPage() {
               Figma
             </h2>
             <p className="text-muted-foreground text-sm">
-              Imports from Figma read the design with your own personal access token (read-only
-              access to files is enough). It is checked with Figma, stored encrypted, and never
-              shown again after saving.
+              Imports from Figma read the design with your own personal access token. It is checked
+              with Figma, stored encrypted, and never shown again after saving. Give the token these
+              read-only scopes:
             </p>
+            <ul className="text-muted-foreground list-disc pl-5 text-sm">
+              <li>
+                Required: <code>file_content:read</code> and <code>current_user:read</code>
+              </li>
+              <li>
+                Optional: <code>library_content:read</code> (styles) and{' '}
+                <code>file_variables:read</code> (variables)
+              </li>
+            </ul>
           </div>
           <FigmaTokenPanel saved={figma ?? null} />
         </section>

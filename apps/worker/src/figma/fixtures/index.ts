@@ -10,7 +10,6 @@ import {
   type FigmaUrl,
 } from '@page-flow/shared';
 import eventExpected from './event/expected.json' with { type: 'json' };
-import eventFile from './event/file.json' with { type: 'json' };
 import eventFixture from './event/fixture.json' with { type: 'json' };
 import eventFills from './event/image-fills.json' with { type: 'json' };
 import eventNodes from './event/nodes.json' with { type: 'json' };
@@ -19,7 +18,6 @@ import eventStyles from './event/styles.json' with { type: 'json' };
 import eventVariables from './event/variables.json' with { type: 'json' };
 import pngs from './pngs.json' with { type: 'json' };
 import portfolioExpected from './portfolio/expected.json' with { type: 'json' };
-import portfolioFile from './portfolio/file.json' with { type: 'json' };
 import portfolioFixture from './portfolio/fixture.json' with { type: 'json' };
 import portfolioFills from './portfolio/image-fills.json' with { type: 'json' };
 import portfolioNodes from './portfolio/nodes.json' with { type: 'json' };
@@ -27,7 +25,6 @@ import portfolioRenders from './portfolio/renders.json' with { type: 'json' };
 import portfolioStyles from './portfolio/styles.json' with { type: 'json' };
 import portfolioVariables from './portfolio/variables.json' with { type: 'json' };
 import saasExpected from './saas-landing/expected.json' with { type: 'json' };
-import saasFile from './saas-landing/file.json' with { type: 'json' };
 import saasFixture from './saas-landing/fixture.json' with { type: 'json' };
 import saasFills from './saas-landing/image-fills.json' with { type: 'json' };
 import saasNodes from './saas-landing/nodes.json' with { type: 'json' };
@@ -39,8 +36,7 @@ export const FIGMA_FIXTURE_NAMES = ['saas-landing', 'portfolio', 'event'] as con
 export type FigmaFixtureName = (typeof FIGMA_FIXTURE_NAMES)[number];
 
 /** The Figma API endpoints a fixture answers. */
-export type FigmaFixtureEndpoint =
-  'file' | 'nodes' | 'renders' | 'image_fills' | 'styles' | 'variables';
+export type FigmaFixtureEndpoint = 'nodes' | 'renders' | 'image_fills' | 'styles' | 'variables';
 
 export type FigmaFixture = {
   name: FigmaFixtureName;
@@ -67,7 +63,6 @@ type Raw = {
     statuses: Partial<Record<FigmaFixtureEndpoint, number>>;
     downloads: Record<string, string>;
   };
-  file: unknown;
   nodes: unknown;
   renders: unknown;
   fills: unknown;
@@ -79,7 +74,6 @@ type Raw = {
 const RAW: Record<FigmaFixtureName, Raw> = {
   'saas-landing': {
     fixture: saasFixture,
-    file: saasFile,
     nodes: saasNodes,
     renders: saasRenders,
     fills: saasFills,
@@ -89,7 +83,6 @@ const RAW: Record<FigmaFixtureName, Raw> = {
   },
   portfolio: {
     fixture: portfolioFixture,
-    file: portfolioFile,
     nodes: portfolioNodes,
     renders: portfolioRenders,
     fills: portfolioFills,
@@ -99,7 +92,6 @@ const RAW: Record<FigmaFixtureName, Raw> = {
   },
   event: {
     fixture: eventFixture,
-    file: eventFile,
     nodes: eventNodes,
     renders: eventRenders,
     fills: eventFills,
@@ -125,7 +117,7 @@ export function loadFigmaFixture(name: FigmaFixtureName): FigmaFixture {
   const raw = structuredClone(RAW[name]);
   const parsedUrl = parseFigmaUrl(raw.fixture.url);
   if (!parsedUrl) throw new Error(`fixture ${name} has an invalid URL`);
-  const version = (raw.file as { version: string }).version;
+  const version = (raw.nodes as { version: string }).version;
   const pngBytes = pngs as Record<string, string>;
   const downloads: Record<string, Buffer> = {};
   for (const [url, png] of Object.entries(raw.fixture.downloads))
@@ -142,7 +134,6 @@ export function loadFigmaFixture(name: FigmaFixtureName): FigmaFixture {
     nodeId: parsedUrl.nodeId,
     version,
     answers: {
-      file: { status: status('file'), body: raw.file },
       nodes: { status: status('nodes'), body: raw.nodes },
       renders: { status: status('renders'), body: raw.renders },
       image_fills: { status: status('image_fills'), body: raw.fills },
@@ -160,7 +151,6 @@ export function figmaFixtureEndpoint(url: URL, fileKey: string): FigmaFixtureEnd
   if (url.origin !== FIGMA_API_BASE) return null;
   const p = url.pathname;
   const k = encodeURIComponent(fileKey);
-  if (p === `/v1/files/${k}` && url.searchParams.get('depth') === '1') return 'file';
   if (p === `/v1/files/${k}/nodes`) return 'nodes';
   if (p === `/v1/images/${k}`) return 'renders';
   if (p === `/v1/files/${k}/images`) return 'image_fills';

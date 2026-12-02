@@ -3,13 +3,13 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { FIGMA_LIMITS, figmaFileVersionSchema } from '@page-flow/shared';
+import { FIGMA_LIMITS, figmaStylesResponseSchema } from '@page-flow/shared';
 import { createFigmaClient, figmaPaths, type FigmaLimits } from './client.js';
 import { allowedDownloadUrl, downloadImage } from './download.js';
 import { FigmaFetchError, type FigmaFetchErrorCode } from './errors.js';
 
 const TOKEN = 'figd_SECRET-TOKEN-value-1234567890';
-const VERSION = { name: 'File', version: '42', lastModified: '2026-11-30T12:00:00Z' };
+const VERSION = { meta: { styles: [] } };
 
 function setup(
   answer: (n: number, init: RequestInit) => Response | Promise<Response>,
@@ -31,7 +31,8 @@ function setup(
     log,
     signal,
   });
-  const get = () => client.get('file', figmaPaths.file('AbCdEf012345'), figmaFileVersionSchema);
+  const get = () =>
+    client.get('styles', figmaPaths.styles('AbCdEf012345'), figmaStylesResponseSchema);
   return { client, get, log, sleep, calls };
 }
 
@@ -60,13 +61,13 @@ describe('Figma client', () => {
     const { get, calls, log } = setup(() => Response.json(VERSION));
     expect(await get()).toEqual(VERSION);
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.url).toBe('https://api.figma.com/v1/files/AbCdEf012345?depth=1');
+    expect(calls[0]!.url).toBe('https://api.figma.com/v1/files/AbCdEf012345/styles');
     const headers = new Headers(calls[0]!.init.headers);
     expect(headers.get('x-figma-token')).toBe(TOKEN);
     expect(headers.get('authorization')).toBeNull();
     expect(calls[0]!.init.redirect).toBe('manual');
     expect(JSON.stringify(log.info.mock.calls)).not.toContain(TOKEN);
-    expect(log.info).toHaveBeenCalledWith({ endpoint: 'file', status: 200 }, 'figma request');
+    expect(log.info).toHaveBeenCalledWith({ endpoint: 'styles', status: 200 }, 'figma request');
   });
 
   it('builds paths only from validated keys and ids', () => {
@@ -74,7 +75,7 @@ describe('Figma client', () => {
     expect(figmaPaths.renders('AbCdEf012345', '1:2')).toBe(
       '/v1/images/AbCdEf012345?ids=1%3A2&format=png&scale=1',
     );
-    expect(() => figmaPaths.file('../../evil.com')).toThrow(FigmaFetchError);
+    expect(() => figmaPaths.styles('../../evil.com')).toThrow(FigmaFetchError);
     expect(() => figmaPaths.nodes('AbCdEf012345', '1:2&ids=3:4')).toThrow(FigmaFetchError);
   });
 
@@ -101,9 +102,9 @@ describe('Figma client', () => {
     expect(sleep).toHaveBeenCalledTimes(3);
   });
 
-  it('fails rate_limited at once when Retry-After is above the cap', async () => {
-    const { get, sleep, calls } = setup(() => r429('120'));
-    expect(await code(get())).toBe('rate_limited');
+  it('fails quota_exhausted at once when Retry-After is above the cap', async () => {
+    const { get, sleep, calls } = setup(() => r429('259200')); // three days: a seat's monthly quota
+    expect(await code(get())).toBe('quota_exhausted');
     expect(calls).toHaveLength(1);
     expect(sleep).not.toHaveBeenCalled();
   });
@@ -119,7 +120,7 @@ describe('Figma client', () => {
       log,
       signal: ctrl.signal,
     });
-    const p = client.get('file', figmaPaths.file('AbCdEf012345'), figmaFileVersionSchema);
+    const p = client.get('styles', figmaPaths.styles('AbCdEf012345'), figmaStylesResponseSchema);
     setTimeout(() => ctrl.abort(), 20);
     expect(await code(p)).toBe('timeout');
   });
@@ -210,9 +211,14 @@ describe('Figma client', () => {
   it('returns null for a status the caller expects as absent', async () => {
     const { client } = setup(() => new Response('BODY', { status: 403 }));
     expect(
-      await client.get('variables', figmaPaths.variables('AbCdEf012345'), figmaFileVersionSchema, {
-        absentOn: [403, 404],
-      }),
+      await client.get(
+        'variables',
+        figmaPaths.variables('AbCdEf012345'),
+        figmaStylesResponseSchema,
+        {
+          absentOn: [403, 404],
+        },
+      ),
     ).toBeNull();
   });
 });

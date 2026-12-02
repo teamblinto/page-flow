@@ -1,7 +1,8 @@
 import { generateText } from 'ai';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq } from 'drizzle-orm';
 import type { Logger } from 'pino';
 import { messages, projects, type Db } from '@page-flow/db';
+import { replayableMessage } from './figma-custom.js';
 import { HISTORY_TURNS, recordLlmCall } from './loop.js';
 import { resolveModel } from './models.js';
 
@@ -31,7 +32,7 @@ export async function refreshChatSummary(opts: {
       await db
         .select({ role: messages.role, content: messages.content })
         .from(messages)
-        .where(eq(messages.projectId, projectId))
+        .where(and(eq(messages.projectId, projectId), replayableMessage()))
         .orderBy(desc(messages.createdAt))
         .offset(HISTORY_TURNS)
         .limit(NEW_TURNS)

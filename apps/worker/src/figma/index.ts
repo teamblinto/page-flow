@@ -29,8 +29,9 @@ export type FigmaImageAsset = { assetId: string; processedHash: string; ext: str
 
 export type FetchFigmaDesignResult = {
   design: FigmaDesign;
-  /** The frame render, a `ready` `figma` asset: the import's thumbnail and the outline call's image. */
-  render: FigmaImageAsset;
+  /** The frame render, a `ready` `figma` asset: the import's thumbnail and the outline call's image. Null when Figma
+   * made none or it could not be downloaded; the import goes on without it. */
+  render: FigmaImageAsset | null;
   /** Image fills by Figma image ref (the keys of `design.images` with role `fill`); a ref that failed is absent. */
   images: Record<string, FigmaImageAsset>;
 };

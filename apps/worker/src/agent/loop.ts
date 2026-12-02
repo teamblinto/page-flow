@@ -13,6 +13,7 @@ import { briefs, llmCalls, messages, runEvents, runs, type Db, type projects } f
 import type { RunEvent } from '@page-flow/shared';
 import { loadCatalog } from '../kit/catalog.js';
 import { createCheckTool } from './check-tool.js';
+import { replayableMessage } from './figma-custom.js';
 import { costUsd, resolveModel, type ModelRecord } from './models.js';
 import { createReadTools } from './read-tools.js';
 import { createStructuredTools } from './structured-tools.js';
@@ -120,6 +121,7 @@ async function buildContext(db: Db, run: Run, project: Project, root: string) {
             messages.createdAt,
             sql`(select ${runs.createdAt} from ${runs} where ${runs.id} = ${run.id})`,
           ),
+          replayableMessage(run.id),
         ),
       )
       .orderBy(desc(messages.createdAt))

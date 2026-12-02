@@ -40,6 +40,7 @@ import type { GithubClient } from '../github/client.js';
 import { handleGithubSync } from '../jobs/github-sync.js';
 import { handleRun, UNKNOWN_ASSET_MESSAGE, type Ctx } from '../jobs/run.js';
 import { resetWorkspace } from '../workspace/materialize.js';
+import { CUSTOM_RUN_MARKER } from './figma-custom.js';
 import { DAILY_BUDGET_USD, EDIT_TOOL_NAMES, MAX_REPAIRS, MAX_STEPS } from './loop.js';
 
 const fake = vi.hoisted(() => ({ resolveModel: vi.fn(), runChecks: vi.fn() }));
@@ -874,6 +875,20 @@ describe.skipIf(!url)('edit run', () => {
       expect(a[1]!.providerOptions).toEqual({
         anthropic: { cacheControl: { type: 'ephemeral' } },
       });
+    });
+
+    it('gives a Figma follow-up request to its own run only, never to later runs as history (D30)', async () => {
+      const first = finishOnly();
+      fake.resolveModel.mockResolvedValue({ record, model: first });
+      const { projectId, runId } = await setup(`${CUSTOM_RUN_MARKER} build FIGMA-TEXT-MARK`);
+      await db.update(messages).set({ runId }).where(eq(messages.projectId, projectId));
+      await handleRun(ctx, { runId }, new AbortController().signal);
+      expect(promptTexts(first).join('\n')).toContain('FIGMA-TEXT-MARK');
+
+      const second = await secondRun(projectId, runId, 'REQUEST-MARK', 'CHECK-MARK');
+      const all = promptTexts(second).join('\n');
+      expect(all).toContain('REQUEST-MARK');
+      expect(all).not.toContain('FIGMA-TEXT-MARK');
     });
 
     it('orders the context: rules, catalogue, project summary, files in play, summary and turns, check errors', async () => {

@@ -1,11 +1,10 @@
-// fetchFigmaDesign's body (D29c-e): version check, project-scoped cache, Figma calls, normalisation, images.
+// fetchFigmaDesign's body (D29c-e): node tree (with the version), project-scoped cache, Figma calls, normalisation, images.
 // Dependencies are injected so tests run it against fixtures without network, database or Docker.
 import { lstat, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import {
   figmaApiFileKey,
   figmaAssetPath,
-  figmaFileVersionSchema,
   figmaImageFillsResponseSchema,
   figmaLocalVariablesResponseSchema,
   figmaNodesResponseSchema,
@@ -32,7 +31,7 @@ import {
 } from './client.js';
 import { allowedDownloadUrl, downloadImage } from './download.js';
 import { FigmaFetchError } from './errors.js';
-import { normalizeFigmaDesign, selectSections } from './normalize.js';
+import { normalizeFigmaDesign } from './normalize.js';
 import { resolveFigmaToken, type TokenDeps } from './token.js';
 import type { FetchFigmaDesignResult, FigmaImageAsset } from './index.js';
 
@@ -158,10 +157,21 @@ async function run(
     signal,
   });
 
-  // D29d: always read the version with this user's token first; it re-checks access and keys the cache.
-  const file = await client.get('file', figmaPaths.file(fileKey), figmaFileVersionSchema);
-  if (!file) throw new FigmaFetchError('unavailable');
-  const { version } = file;
+  // D29d: the node tree is always read with this user's token first; it re-checks access, and its `version` keys
+  // the cache for every other answer.
+  const nodes = await client.get(
+    'nodes',
+    figmaPaths.nodes(fileKey, nodeId),
+    figmaNodesResponseSchema,
+    {
+      precheck: precheckNodes,
+    },
+  );
+  if (!nodes) throw new FigmaFetchError('unavailable');
+  const { version } = nodes;
+  const frame = nodes.nodes[nodeId]?.document;
+  if (!frame) throw new FigmaFetchError('not_found');
+  if (frame.type === 'CANVAS') throw new FigmaFetchError('not_a_frame');
   let cacheHits = 0;
 
   const cached = async <S extends z.ZodType>(
@@ -188,19 +198,18 @@ async function run(
     return { body, fromCache: false };
   };
 
-  const nodes = await cached('nodes', 'nodes', nodeId, figmaNodesResponseSchema, (c) =>
-    c.get('nodes', figmaPaths.nodes(fileKey, nodeId), figmaNodesResponseSchema, {
-      precheck: precheckNodes,
-    }),
-  );
-  const frame = nodes.body.nodes[nodeId]?.document;
-  if (!frame) throw new FigmaFetchError('not_found');
-  // Fail before more calls when the frame is over the section cap.
-  if (selectSections(frame).length > deps.limits.maxSections)
-    throw new FigmaFetchError('too_large');
-
-  const styles = await cached('styles', 'styles', '', figmaStylesResponseSchema, (c) =>
-    c.get('styles', figmaPaths.styles(fileKey), figmaStylesResponseSchema),
+  // Optional, like variables: a token without `library_content:read` (403), or a 400/404, means "no styles", cached
+  // as an empty answer.
+  const styles = await cached(
+    'styles',
+    'styles',
+    '',
+    figmaStylesResponseSchema,
+    (c) =>
+      c.get('styles', figmaPaths.styles(fileKey), figmaStylesResponseSchema, {
+        absentOn: [400, 403, 404],
+      }),
+    { meta: { styles: [] } },
   );
   // Enterprise only: 403/404 means "not on this plan" and is cached as an empty answer, so a re-import of the same
   // version does not ask again.
@@ -224,19 +233,25 @@ async function run(
     styles: styles.body,
     variables: variables.body,
     limits: deps.limits,
+    onTrim: (counts) => log.warn(counts, 'figma design trimmed to the caps'),
   });
 
   const fetchRenders = (c: FigmaClient) =>
     c.get('renders', figmaPaths.renders(fileKey, nodeId), figmaRendersResponseSchema);
   const fetchFills = (c: FigmaClient) =>
     c.get('image_fills', figmaPaths.imageFills(fileKey), figmaImageFillsResponseSchema);
+  // Figma answers a render it could not make (a timeout on a big frame) with a non-2xx: go on without the render.
+  // Not cached, so the next import asks again.
   const renders = await cached(
     'renders',
     'renders',
     nodeId,
     figmaRendersResponseSchema,
     fetchRenders,
-  );
+  ).catch((err: unknown) => {
+    if (err instanceof FigmaFetchError && err.code === 'unavailable') return null;
+    throw err;
+  });
   const fillRefs = design.images.filter((i) => i.role === 'fill').map((i) => i.ref);
   const fills = fillRefs.length
     ? await cached('image_fills', 'image_fills', '', figmaImageFillsResponseSchema, fetchFills)
@@ -251,7 +266,10 @@ async function run(
     userId,
     jobId,
     fileKey,
-    renderUrl: { url: renders.body.images[nodeId] ?? null, fromCache: renders.fromCache },
+    renderUrl: {
+      url: renders?.body.images[nodeId] ?? null,
+      fromCache: renders?.fromCache ?? false,
+    },
     fillUrls: { urls: fills?.body.meta.images ?? {}, fromCache: fills?.fromCache ?? false },
     fillRefs,
     // Figma URLs expire: a cached URL that answers 403/404 is asked for once more, uncached.
@@ -263,7 +281,7 @@ async function run(
     {
       projectId,
       sections: design.sections.length,
-      images: Object.keys(images.fills).length + 1,
+      images: Object.keys(images.fills).length + (images.render ? 1 : 0),
       failedFills: fillRefs.length - Object.keys(images.fills).length,
       requests: client.calls,
       cacheHits,
@@ -290,7 +308,7 @@ async function importImages(a: {
   fillRefs: string[];
   refetchRender: () => Promise<string | null>;
   refetchFills: () => Promise<Record<string, string>>;
-}): Promise<{ render: FigmaImageAsset; fills: Record<string, FigmaImageAsset> }> {
+}): Promise<{ render: FigmaImageAsset | null; fills: Record<string, FigmaImageAsset> }> {
   const { deps, log, signal, projectId, jobId } = a;
   const root = path.join(deps.workspacesDir, '.figma');
   const dir = figmaJobDir(deps.workspacesDir, jobId);
@@ -360,11 +378,21 @@ async function importImages(a: {
   };
 
   try {
-    let render = await importOne(a.renderUrl.url, 'render');
-    if (render === 'expired' && a.renderUrl.fromCache)
-      render = await importOne(await a.refetchRender(), 'render');
-    if (render === 'not_allowed') throw new FigmaFetchError('invalid_response');
-    if (typeof render === 'string') throw new FigmaFetchError('image_failed');
+    // No render (Figma made none, or it would not download or process): the import goes on without it, and the
+    // outline call reads the text only. A URL off the allow-list still fails.
+    let render: FigmaImageAsset | Failure | null = null;
+    if (a.renderUrl.url !== null) {
+      render = await importOne(a.renderUrl.url, 'render');
+      if (render === 'expired' && a.renderUrl.fromCache) {
+        const fresh = await a.refetchRender();
+        render = fresh === null ? null : await importOne(fresh, 'render');
+      }
+      if (render === 'not_allowed') throw new FigmaFetchError('invalid_response');
+    }
+    if (typeof render === 'string' || render === null) {
+      log.warn({ render: render ?? 'none' }, 'figma render omitted');
+      render = null;
+    }
 
     const fills: Record<string, FigmaImageAsset> = {};
     const expired: string[] = [];

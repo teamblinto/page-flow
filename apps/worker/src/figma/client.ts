@@ -13,7 +13,7 @@ export type FigmaLog = {
   warn: (obj: object, msg: string) => void;
 };
 
-export type FigmaEndpoint = 'file' | 'nodes' | 'renders' | 'image_fills' | 'styles' | 'variables';
+export type FigmaEndpoint = 'nodes' | 'renders' | 'image_fills' | 'styles' | 'variables';
 
 export type Sleep = (ms: number, signal: AbortSignal) => Promise<void>;
 
@@ -34,7 +34,6 @@ function node(nodeId: string): string {
 
 /** The only paths the client requests. */
 export const figmaPaths = {
-  file: (fileKey: string) => `/v1/files/${key(fileKey)}?depth=1`,
   nodes: (fileKey: string, nodeId: string) => `/v1/files/${key(fileKey)}/nodes?ids=${node(nodeId)}`,
   renders: (fileKey: string, nodeId: string) =>
     `/v1/images/${key(fileKey)}?ids=${node(nodeId)}&format=png&scale=1`,
@@ -159,8 +158,9 @@ export function createFigmaClient(opts: {
           await res.body?.cancel().catch(() => undefined);
           const wait = retryAfterSec(res.headers.get('retry-after'));
           log.warn({ endpoint, status: 429, retries, wait }, 'figma rate limited');
-          if (retries >= limits.max429Retries || wait > limits.maxRetryAfterSec)
-            throw new FigmaFetchError('rate_limited');
+          // A long Retry-After is the monthly quota of a View/Collab seat, not a burst limit.
+          if (wait > limits.maxRetryAfterSec) throw new FigmaFetchError('quota_exhausted');
+          if (retries >= limits.max429Retries) throw new FigmaFetchError('rate_limited');
           req.clear();
           try {
             await opts.sleep(wait * 1000, signal);

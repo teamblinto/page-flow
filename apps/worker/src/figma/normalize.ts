@@ -76,9 +76,18 @@ function* walk(root: FigmaNode): Generator<FigmaNode> {
 const finitePositive = (v: number | undefined) =>
   v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined;
 
-/** The frame's sections: visible direct children of a container type with a box, in reading order (y, then x). */
+/**
+ * The frame's sections: visible direct children of a container type with a box, in reading order (y, then x). A
+ * frame whose only visible child is a container (a page wrapper) is read through it, as often as that holds.
+ */
 export function selectSections(frame: FigmaNode): FigmaNode[] {
-  return (frame.children ?? [])
+  let root = frame;
+  for (;;) {
+    const kids = (root.children ?? []).filter(visible);
+    if (kids.length !== 1 || !SECTION_TYPES.has(kids[0]!.type)) break;
+    root = kids[0]!;
+  }
+  return (root.children ?? [])
     .filter((c) => visible(c) && SECTION_TYPES.has(c.type) && c.absoluteBoundingBox)
     .map((c, i) => ({ c, i }))
     .sort(
@@ -148,9 +157,9 @@ function variableColors(vars: FigmaLocalVariablesResponse | null): FigmaDesign['
 }
 
 /**
- * The normalised design. Throws `too_large` for more than `maxSections` sections or more than `maxImages` images
- * (the render plus each distinct fill ref), and `invalid_response` when the frame has no section or the result
- * fails `figmaDesignSchema`.
+ * The normalised design. Over the caps it degrades instead of failing: sections past `maxSections` are merged into the
+ * last one, and only the first `maxImages - 1` image fills (plus the render) are kept; `onTrim` gets the counts.
+ * Throws `invalid_response` when the frame has no section or the result fails `figmaDesignSchema`.
  */
 export function normalizeFigmaDesign(input: {
   fileKey: string;
@@ -160,12 +169,20 @@ export function normalizeFigmaDesign(input: {
   styles: FigmaStylesResponse | null;
   variables: FigmaLocalVariablesResponse | null;
   limits?: { maxSections: number; maxImages: number };
+  onTrim?: (counts: { mergedSections: number; droppedFills: number }) => void;
 }): FigmaDesign {
   const { frame } = input;
   const limits = input.limits ?? FIGMA_LIMITS;
   const sectionNodes = selectSections(frame);
-  if (sectionNodes.length > limits.maxSections) throw new FigmaFetchError('too_large');
   if (sectionNodes.length === 0) throw new FigmaFetchError('invalid_response');
+  // Each section is a group of nodes: one, except the last when the trailing sections are merged into it.
+  const groups =
+    sectionNodes.length > limits.maxSections
+      ? [
+          ...sectionNodes.slice(0, limits.maxSections - 1).map((n) => [n]),
+          sectionNodes.slice(limits.maxSections - 1),
+        ]
+      : sectionNodes.map((n) => [n]);
 
   const origin = frame.absoluteBoundingBox ?? { x: 0, y: 0, width: 0, height: 0 };
   const sectionIds = new Set(sectionNodes.map((s) => s.id));
@@ -178,11 +195,18 @@ export function normalizeFigmaDesign(input: {
   };
   noteRefs(frame, null);
 
-  const sections: FigmaDesign['sections'] = sectionNodes.map((s, index) => {
-    const box = s.absoluteBoundingBox!;
+  const sections: FigmaDesign['sections'] = groups.map((group, index) => {
+    const s = group[0]!;
+    const boxes = group.map((g) => g.absoluteBoundingBox!);
+    const box = {
+      x: Math.min(...boxes.map((b) => b.x)),
+      y: Math.min(...boxes.map((b) => b.y)),
+      width: Math.max(...boxes.map((b) => b.x + b.width)) - Math.min(...boxes.map((b) => b.x)),
+      height: Math.max(...boxes.map((b) => b.y + b.height)) - Math.min(...boxes.map((b) => b.y)),
+    };
     const texts: FigmaDesign['sections'][number]['texts'] = [];
     const refs = new Set<string>();
-    for (const n of walk(s)) {
+    for (const n of group.flatMap((g) => [...walk(g)])) {
       noteRefs(n, index);
       for (const r of imageRefs(n)) if (refs.size < REFS_PER_SECTION) refs.add(r);
       if (
@@ -213,13 +237,16 @@ export function normalizeFigmaDesign(input: {
       },
       texts,
       imageRefs: [...refs],
-      childCount: (s.children ?? []).filter(visible).length,
+      childCount: group.reduce((c, g) => c + (g.children ?? []).filter(visible).length, 0),
     };
   });
   for (const c of frame.children ?? [])
     if (visible(c) && !sectionIds.has(c.id)) for (const n of walk(c)) noteRefs(n, null);
 
-  if (1 + fills.size > limits.maxImages) throw new FigmaFetchError('too_large');
+  // The render takes one image slot; fills past the rest are dropped in first-use order.
+  const droppedFills = Math.max(0, fills.size - (limits.maxImages - 1));
+  const mergedSections = sectionNodes.length - groups.length;
+  if (droppedFills || mergedSections) input.onTrim?.({ mergedSections, droppedFills });
 
   // Colours and text styles: styles first (named), then what the nodes use most.
   const styleById = new Map((input.styles?.meta.styles ?? []).map((s) => [s.node_id, s]));
@@ -289,7 +316,7 @@ export function normalizeFigmaDesign(input: {
     textStyles,
     images: [
       { ref: 'render', nodeId: frame.id, sectionIndex: null, role: 'render' },
-      ...[...fills].map(([ref, f]) => ({ ref, ...f, role: 'fill' })),
+      ...[...fills].slice(0, limits.maxImages - 1).map(([ref, f]) => ({ ref, ...f, role: 'fill' })),
     ],
   });
   if (!design.success) throw new FigmaFetchError('invalid_response');

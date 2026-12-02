@@ -10,7 +10,6 @@ import {
   figmaApiFileKey,
   figmaCustomSectionsSchema,
   figmaDesignSchema,
-  figmaFileVersionSchema,
   figmaImageFillsResponseSchema,
   figmaImportRunInputSchema,
   figmaLocalVariablesResponseSchema,
@@ -158,22 +157,6 @@ const chain = (levels: number) => {
 };
 
 describe('Figma REST answer schemas', () => {
-  it('file version', () => {
-    const ok = figmaFileVersionSchema.parse({
-      name: 'Client site',
-      version: '1234567890',
-      lastModified: '2026-11-30T10:00:00Z',
-      document: { id: '0:0' },
-      thumbnailUrl: 'https://example.com/t.png',
-    });
-    expect(ok).toEqual({
-      name: 'Client site',
-      version: '1234567890',
-      lastModified: '2026-11-30T10:00:00Z',
-    });
-    expect(figmaFileVersionSchema.safeParse({ name: 'x', version: 12 }).success).toBe(false);
-  });
-
   it('nodes: accepts a realistic tree and drops unknown keys', () => {
     const parsed = figmaNodesResponseSchema.parse(nodesAnswer);
     const doc = parsed.nodes['1:2']!.document;
@@ -362,8 +345,14 @@ describe('figmaDesignSchema', () => {
     const s = design.sections[0]!;
     const sections = (n: number) => Array.from({ length: n }, (_, i) => ({ ...s, index: i }));
     expect(figmaDesignSchema.safeParse({ ...design, sections: [] }).success).toBe(false);
-    expect(figmaDesignSchema.safeParse({ ...design, sections: sections(8) }).success).toBe(true);
-    expect(figmaDesignSchema.safeParse({ ...design, sections: sections(9) }).success).toBe(false);
+    expect(
+      figmaDesignSchema.safeParse({ ...design, sections: sections(FIGMA_LIMITS.maxSections) })
+        .success,
+    ).toBe(true);
+    expect(
+      figmaDesignSchema.safeParse({ ...design, sections: sections(FIGMA_LIMITS.maxSections + 1) })
+        .success,
+    ).toBe(false);
     const longName = { ...design, frame: { ...design.frame, name: 'x'.repeat(201) } };
     expect(figmaDesignSchema.safeParse(longName).success).toBe(false);
     const longText = [{ ...s, texts: [{ ...s.texts[0]!, characters: 'x'.repeat(5001) }] }];
@@ -395,7 +384,9 @@ describe('figmaMappingSchema', () => {
     expect(figmaMappingSchema.safeParse({ ...mapping, x: 1 }).success).toBe(false);
     expect(with_([])).toBe(false);
     const s = mapping.sections[0]!;
-    expect(with_(Array.from({ length: 9 }, (_, i) => ({ ...s, index: i })))).toBe(false);
+    expect(
+      with_(Array.from({ length: FIGMA_LIMITS.maxSections + 1 }, (_, i) => ({ ...s, index: i }))),
+    ).toBe(false);
     expect(with_([s, s])).toBe(false); // duplicate index
     expect(with_([{ ...s, target: { kind: 'kit', component: '' } }])).toBe(false);
     expect(with_([{ ...s, target: { kind: 'kit', component: 'x'.repeat(101) } }])).toBe(false);
@@ -426,8 +417,10 @@ describe('figmaCustomSectionsSchema', () => {
     const ok = (v: unknown) => figmaCustomSectionsSchema.safeParse(v).success;
     expect(ok([{ ...entry, file: 'src/x.tsx' }])).toBe(false);
     expect(ok([entry, entry])).toBe(false); // duplicate index
-    expect(ok(Array.from({ length: 9 }, (_, i) => ({ ...entry, index: i })))).toBe(false);
-    expect(ok([{ ...entry, index: 8 }])).toBe(false);
+    expect(
+      ok(Array.from({ length: FIGMA_LIMITS.maxSections + 1 }, (_, i) => ({ ...entry, index: i }))),
+    ).toBe(false);
+    expect(ok([{ ...entry, index: FIGMA_LIMITS.maxSections }])).toBe(false);
     expect(ok([{ ...entry, width: 1.5 }])).toBe(false);
     expect(ok([{ ...entry, texts: Array(201).fill('x') }])).toBe(false);
     expect(ok([{ ...entry, texts: ['x'.repeat(5_001)] }])).toBe(false);
