@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { desc, eq } from 'drizzle-orm';
+import { asc, desc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   aiModels,
@@ -154,7 +154,11 @@ describe.skipIf(!url)('POST /api/projects/:id/runs', () => {
       .orderBy(desc(runs.createdAt))
       .limit(1);
     expect(row).toMatchObject({ status: 'failed', error: 'the run could not be queued' });
-    const events = await db.select().from(runEvents).where(eq(runEvents.runId, row!.id));
+    const events = await db
+      .select()
+      .from(runEvents)
+      .where(eq(runEvents.runId, row!.id))
+      .orderBy(asc(runEvents.seq));
     expect(events.map((e) => e.type)).toEqual(['error', 'status', 'done']);
 
     const next = await send({ kind: 'plan' });
