@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createDb,
@@ -81,7 +81,13 @@ describe.skipIf(!url)('handleRun generate', () => {
   }
 
   const events = async (runId: string) =>
-    (await db.select().from(runEvents).where(eq(runEvents.runId, runId))).map((e) => e.payload);
+    (
+      await db
+        .select()
+        .from(runEvents)
+        .where(eq(runEvents.runId, runId))
+        .orderBy(asc(runEvents.seq))
+    ).map((e) => e.payload);
 
   beforeAll(async () => {
     base = await mkdtemp(path.join(tmpdir(), 'pf-gen-'));
