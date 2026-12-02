@@ -227,6 +227,7 @@ describe('allowedDownloadUrl', () => {
   it.each([
     'https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/abc',
     'https://s3-alpha-sig.figma.com/img/ab12/cd34/ref?Expires=1&Signature=x',
+    'https://blobs.figma.com/blobs/us/download/figma-alpha/img/0140/371a/ref?sig=x',
   ])('allows %s', (u) => expect(allowedDownloadUrl(u)?.href).toBe(u));
 
   it.each([

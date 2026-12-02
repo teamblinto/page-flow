@@ -14,6 +14,8 @@ export const FIGMA_API_BASE = 'https://api.figma.com';
 export const FIGMA_DOWNLOAD_HOSTS = [
   'figma-alpha-api.s3.us-west-2.amazonaws.com',
   's3-alpha-sig.figma.com',
+  // Image fills also come from here (seen live 2026-12-02).
+  'blobs.figma.com',
 ] as const;
 
 /** D29c caps. */
