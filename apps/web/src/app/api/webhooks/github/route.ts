@@ -10,6 +10,8 @@ type PushEvent = {
   repository?: { name?: string; owner?: { login?: string; name?: string } };
   pusher?: { name?: string };
   commits?: { message?: string }[];
+  forced?: boolean;
+  deleted?: boolean;
 };
 
 function verify(raw: string, header: string | null, secret: string) {
@@ -41,7 +43,11 @@ export async function POST(req: Request) {
   if (!repo || event.ref !== `refs/heads/${repo.defaultBranch}`)
     return new Response(null, { status: 204 });
 
-  const external = (event.commits ?? []).some((c) => !isBuilderCommit(c.message));
+  // A force-push or branch delete sends no commits but still rewrites the branch.
+  const external =
+    !!event.forced ||
+    !!event.deleted ||
+    (event.commits ?? []).some((c) => !isBuilderCommit(c.message));
   if (external) {
     await db
       .update(githubRepos)

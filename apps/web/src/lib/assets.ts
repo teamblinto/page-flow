@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { assets } from '@page-flow/db';
 import { JOBS } from '@page-flow/shared';
@@ -40,11 +40,15 @@ export const postAssets = route(
       if (!type) throw new HttpError(415, 'unsupported_file_type');
       const hash = createHash('sha256').update(buf).digest('hex');
       const name = `${hash}.${type.ext}`;
-      await writeFile(path.join(/*turbopackIgnore: true*/ rawDir, name), buf, { flag: 'wx' }).catch(
-        (err: NodeJS.ErrnoException) => {
-          if (err.code !== 'EEXIST') throw err;
-        },
-      );
+      // Written aside and renamed into place, so a failed write never leaves a truncated <hash> file.
+      const tmp = path.join(/*turbopackIgnore: true*/ rawDir, `.${randomUUID()}.tmp`);
+      try {
+        await writeFile(tmp, buf, { flag: 'wx' });
+        await rename(tmp, path.join(/*turbopackIgnore: true*/ rawDir, name));
+      } catch (err) {
+        await rm(tmp, { force: true });
+        throw err;
+      }
       const [row] = await getDb()
         .insert(assets)
         .values({

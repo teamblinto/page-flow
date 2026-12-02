@@ -23,8 +23,14 @@ export function createDevProxy(
   overrideHeaders: (req: IncomingMessage) => Record<string, string>,
   upstream: (slug: string) => string = devTarget,
 ) {
-  // Host is kept as-is (no changeOrigin): the HMR client connects back to the page's own host.
-  const proxy = createProxyServer({ xfwd: true, proxyTimeout: 60_000 });
+  // Vite refuses Hosts outside server.allowedHosts (localhost by default) and project code owns vite.config,
+  // so the upstream Host is fixed here. req.headers.host stays real for routing and overrideHeaders, and the
+  // HMR client connects back to the page's own origin.
+  const proxy = createProxyServer({
+    xfwd: true,
+    proxyTimeout: 60_000,
+    headers: { host: 'localhost:5173' },
+  });
 
   proxy.on('proxyRes', (proxyRes, req) => {
     for (const [k, v] of Object.entries(overrideHeaders(req)))

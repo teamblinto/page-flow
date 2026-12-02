@@ -41,7 +41,7 @@ describe.skipIf(!url)('workspace materialiser', () => {
   const { db, pool } = createDb(url ?? '');
   const ctx = {
     db,
-    boss: { send: vi.fn() },
+    boss: { send: vi.fn(), findJobs: vi.fn(async () => []) },
     log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   } as unknown as Ctx;
   const userId = randomUUID();

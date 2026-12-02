@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { eq } from 'drizzle-orm';
+import { and, eq, lt } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Logger } from 'pino';
 import { z } from 'zod';
@@ -43,6 +43,9 @@ const assetError = (err: unknown): never => {
   throw err instanceof VersionAssetError ? new Error(UNKNOWN_ASSET_MESSAGE) : err;
 };
 
+// Fixed text: an error before the run starts is usually the database's, and its message must not reach the events.
+export const START_FAILED_MESSAGE = 'The run could not start. Try again.';
+
 export async function handleRun(
   ctx: Ctx,
   data: JobPayloads['run'],
@@ -50,20 +53,8 @@ export async function handleRun(
 ): Promise<void> {
   const { db, log } = ctx;
   const { runId } = runPayloadSchema.parse(data);
-  const [row] = await db
-    .select({ run: runs, project: projects })
-    .from(runs)
-    .innerJoin(projects, eq(runs.projectId, projects.id))
-    .where(eq(runs.id, runId));
-  if (!row) throw new Error(`run ${runId} not found`);
-  const { run, project } = row;
-  if (run.status !== 'queued') {
-    log.warn({ runId, status: run.status }, 'run is not queued; skipping');
-    return;
-  }
-
   const emit = (e: RunEvent) => appendRunEvent(db, runId, e);
-  const finish = async (status: RunStatus, error?: string) => {
+  const finish: Finish = async (status, error) => {
     await db
       .update(runs)
       .set({ status, error: error ?? null, finishedAt: new Date() })
@@ -73,39 +64,54 @@ export async function handleRun(
     await emit({ type: 'done' });
   };
 
-  // Same minimum role as the routes that start runs; membership can change while the run is queued.
-  const role = run.createdBy ? await getProjectRole(db, project.id, run.createdBy) : null;
-  if (role !== 'admin' && role !== 'member') {
-    await finish('failed', 'You no longer have access to this project.');
+  // The run queue never retries, so an error here would leave the run queued for good, and
+  // runs_one_active_per_project_uq would then refuse every new run of the project.
+  let started: Awaited<ReturnType<typeof startRun>>;
+  try {
+    started = await startRun(ctx, runId, finish);
+  } catch (err) {
+    log.error({ err, runId }, 'run failed before it started');
+    await finish('failed', START_FAILED_MESSAGE).catch((e: unknown) =>
+      log.error({ err: e, runId }, 'could not record run failure'),
+    );
     return;
   }
-
-  // Generate renders a template and calls no model, so it is never refused.
-  if (run.kind !== 'generate' && run.createdBy) {
-    const spent = await userSpendTodayUsd(db, run.createdBy);
-    if (spent > DAILY_BUDGET_USD) {
-      await finish(
-        'failed',
-        `Daily AI budget used up: $${spent.toFixed(2)} of $${DAILY_BUDGET_USD} today. It resets at 00:00 UTC.`,
-      );
-      return;
-    }
-  }
-
-  const writer = `run:${runId}`;
-  if (
-    !(await acquireProjectLease(db, {
-      projectId: project.id,
-      writer,
-      ttlMs: RUN_LEASE_MS,
-    }))
-  ) {
-    await finish('failed', 'Another edit is in progress on this project. Try again in a moment.');
-    return;
-  }
+  if (!started) return;
+  const { run, project, writer } = started;
 
   let refreshSummary = false;
   let generatedSpecId: string | undefined;
+  let committed = false;
+  // The version is committed: what follows only propagates it, so a failure is logged and never fails the run.
+  const afterVersion = async (version: { id: string; number: number }) => {
+    const bestEffort = (what: string, step: () => Promise<unknown>) =>
+      // then(step): a step that throws synchronously is caught too.
+      Promise.resolve()
+        .then(step)
+        .catch((e: unknown) => log.error({ err: e, runId, projectId: project.id }, what));
+    // D24: a version's images reach the workspace (and so the dev preview) only by materialising it.
+    await bestEffort('could not queue workspace reset', () =>
+      resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch(
+        async (e: unknown) => {
+          log.error(
+            { err: e, runId, projectId: project.id },
+            'workspace reset after new version failed',
+          );
+          await ctx.boss.send(JOBS.workspaceReset, { projectId: project.id });
+        },
+      ),
+    );
+    await bestEffort('could not emit version_created', () =>
+      emit({ type: 'version_created', versionId: version.id, number: version.number }),
+    );
+    await bestEffort('could not queue preview build', () =>
+      ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id }),
+    );
+    await bestEffort('could not queue github sync', () =>
+      ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id }),
+    );
+  };
+
   try {
     await db
       .update(runs)
@@ -136,10 +142,8 @@ export async function handleRun(
         kitVersion: project.kitVersion,
         templateDir: env.PROJECT_TEMPLATE_DIR,
       }).catch(assetError);
-      await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
-      await emit({ type: 'version_created', versionId: version.id, number: version.number });
-      await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
-      await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
+      committed = true;
+      await afterVersion(version);
       await finish('succeeded');
       // Only here: if anything above throws, the run is marked failed and must start no D29g follow-up.
       generatedSpecId = version.specId;
@@ -151,9 +155,9 @@ export async function handleRun(
     }
 
     const root = path.join(env.WORKSPACES_DIR, project.slug);
-    // A retry starts from the base version (D23). The failed run's restore already did this, but its reset may
-    // have failed and only been queued, so it is redone here under this run's lease.
-    if (run.retryOfRunId) await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
+    // Every edit starts from the base version (D23). A failed run's restore may have failed and only been queued
+    // (with a delay), so it is redone here under this run's lease.
+    await resetWorkspace(ctx, { projectId: project.id, slug: project.slug });
     const { state, text } = await runEditAgent({
       db,
       log,
@@ -177,21 +181,20 @@ export async function handleRun(
         authorId: run.createdBy,
         assetsFromSources: true,
       }).catch(assetError);
-      // D24: a version's images reach the workspace (and so the dev preview) only by materialising it. The version
-      // exists now, so a failed reset is queued rather than failing the run.
-      await resetWorkspace(ctx, { projectId: project.id, slug: project.slug }).catch(
-        async (e: unknown) => {
-          log.error({ err: e, runId, projectId: project.id }, 'workspace reset after edit failed');
-          await ctx.boss.send(JOBS.workspaceReset, { projectId: project.id });
-        },
-      );
-      await emit({ type: 'version_created', versionId: version.id, number: version.number });
-      await ctx.boss.send(JOBS.previewBuild, { projectId: project.id, versionId: version.id });
-      await ctx.boss.send(JOBS.githubSync, { projectId: project.id }, { singletonKey: project.id });
+      committed = true;
+      await afterVersion(version);
     }
     await finish('succeeded');
     refreshSummary = true;
   } catch (err) {
+    if (committed) {
+      // Only recording the success failed; the version stands, so the run must not be failed or restored.
+      log.error({ err, runId }, 'could not record run success');
+      await finish('succeeded').catch((e: unknown) =>
+        log.error({ err: e, runId }, 'could not record run success'),
+      );
+      return;
+    }
     // Intake, plan, Figma import and generate errors can carry client material (prompt, parser output, design,
     // spec); log the name only.
     const noWorkspace = run.kind === 'intake' || run.kind === 'plan' || run.kind === 'figma_import';
@@ -254,17 +257,63 @@ export async function handleRun(
     });
 }
 
+type Finish = (status: RunStatus, error?: string) => Promise<void>;
+
+/** Loads the run, checks it may start and takes the lease; null when it was skipped or already finished. */
+async function startRun(ctx: Ctx, runId: string, finish: Finish) {
+  const { db, log } = ctx;
+  const [row] = await db
+    .select({ run: runs, project: projects })
+    .from(runs)
+    .innerJoin(projects, eq(runs.projectId, projects.id))
+    .where(eq(runs.id, runId));
+  if (!row) throw new Error(`run ${runId} not found`);
+  const { run, project } = row;
+  if (run.status !== 'queued') {
+    log.warn({ runId, status: run.status }, 'run is not queued; skipping');
+    return null;
+  }
+
+  // Same minimum role as the routes that start runs; membership can change while the run is queued.
+  const role = run.createdBy ? await getProjectRole(db, project.id, run.createdBy) : null;
+  if (role !== 'admin' && role !== 'member') {
+    await finish('failed', 'You no longer have access to this project.');
+    return null;
+  }
+
+  // Generate renders a template and calls no model, so it is never refused.
+  if (run.kind !== 'generate' && run.createdBy) {
+    const spent = await userSpendTodayUsd(db, run.createdBy);
+    if (spent > DAILY_BUDGET_USD) {
+      await finish(
+        'failed',
+        `Daily AI budget used up: $${spent.toFixed(2)} of $${DAILY_BUDGET_USD} today. It resets at 00:00 UTC.`,
+      );
+      return null;
+    }
+  }
+
+  const writer = `run:${runId}`;
+  if (
+    !(await acquireProjectLease(db, {
+      projectId: project.id,
+      writer,
+      ttlMs: RUN_LEASE_MS,
+    }))
+  ) {
+    await finish('failed', 'Another edit is in progress on this project. Try again in a moment.');
+    return null;
+  }
+  return { run, project, writer };
+}
+
 export async function failOrphanedRuns(ctx: Ctx): Promise<void> {
   const orphaned = await ctx.db
     .update(runs)
     .set({ status: 'failed', error: 'worker restarted during the run', finishedAt: new Date() })
     .where(eq(runs.status, 'running'))
     .returning({ id: runs.id, projectId: runs.projectId });
-  for (const { id } of orphaned) {
-    await appendRunEvent(ctx.db, id, { type: 'error', message: 'worker restarted during the run' });
-    await appendRunEvent(ctx.db, id, { type: 'status', status: 'failed' });
-    await appendRunEvent(ctx.db, id, { type: 'done' });
-  }
+  for (const { id } of orphaned) await failedEvents(ctx.db, id, 'worker restarted during the run');
   if (orphaned.length) ctx.log.warn({ runs: orphaned.map((r) => r.id) }, 'failed orphaned runs');
 
   for (const { id, projectId } of orphaned) {
@@ -285,4 +334,41 @@ export async function failOrphanedRuns(ctx: Ctx): Promise<void> {
     });
     if (!done) await ctx.boss.send(JOBS.workspaceReset, { projectId });
   }
+  await failStrandedRuns(ctx);
+}
+
+async function failedEvents(db: Db, runId: string, message: string): Promise<void> {
+  await appendRunEvent(db, runId, { type: 'error', message });
+  await appendRunEvent(db, runId, { type: 'status', status: 'failed' });
+  await appendRunEvent(db, runId, { type: 'done' });
+}
+
+// Web commits the run row before it enqueues the job; a run younger than this may still be getting its job.
+export const ENQUEUE_GRACE_MS = 60_000;
+
+/**
+ * Fails queued runs that no job will ever start: web failed to enqueue, or the job was lost before the run
+ * started. The run queue never retries, and a queued run blocks its project's next one.
+ */
+export async function failStrandedRuns(ctx: Ctx): Promise<void> {
+  const queued = await ctx.db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(
+      and(eq(runs.status, 'queued'), lt(runs.createdAt, new Date(Date.now() - ENQUEUE_GRACE_MS))),
+    );
+  const stranded: string[] = [];
+  for (const { id } of queued) {
+    // Runs at startup, before this worker takes jobs, so only a waiting job (state < active) can still start it.
+    if ((await ctx.boss.findJobs(JOBS.run, { data: { runId: id }, queued: true })).length) continue;
+    const [failed] = await ctx.db
+      .update(runs)
+      .set({ status: 'failed', error: START_FAILED_MESSAGE, finishedAt: new Date() })
+      .where(and(eq(runs.id, id), eq(runs.status, 'queued')))
+      .returning({ id: runs.id });
+    if (!failed) continue;
+    await failedEvents(ctx.db, id, START_FAILED_MESSAGE);
+    stranded.push(id);
+  }
+  if (stranded.length) ctx.log.warn({ runs: stranded }, 'failed queued runs that have no job');
 }

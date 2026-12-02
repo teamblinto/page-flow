@@ -28,7 +28,8 @@ function deps(over: Partial<AccessDeps> = {}): AccessDeps {
   };
 }
 const url = (s: string) => new URL(s, 'http://gw');
-const cookieValue = (setCookie: string) => setCookie.split(';')[0]!.slice('pf_preview='.length);
+const cookieValue = (setCookie: string) =>
+  setCookie.split(';')[0]!.slice('__Host-pf_preview='.length);
 
 describe('parseCookies', () => {
   it('parses, trims, decodes and keeps the first duplicate', () => {
@@ -36,8 +37,8 @@ describe('parseCookies', () => {
     expect(parseCookies(undefined)).toEqual({});
   });
   it('strips only our cookie', () => {
-    expect(stripPreviewCookie('a=1; pf_preview=t; b=2')).toBe('a=1; b=2');
-    expect(stripPreviewCookie('pf_preview=t')).toBeUndefined();
+    expect(stripPreviewCookie('a=1; __Host-pf_preview=t; b=2')).toBe('a=1; b=2');
+    expect(stripPreviewCookie('__Host-pf_preview=t')).toBeUndefined();
   });
 });
 
@@ -85,7 +86,7 @@ describe('checkAccess', () => {
     expect(r).toMatchObject({ action: 'redirect', location: '/p?q=2' });
     const setCookie = (r as { setCookie: string }).setCookie;
     expect(setCookie).toMatch(
-      /^pf_preview=[^;]+; Max-Age=43200; Path=\/; Secure; HttpOnly; SameSite=None$/,
+      /^__Host-pf_preview=[^;]+; Max-Age=43200; Path=\/; Secure; HttpOnly; SameSite=None$/,
     );
     expect(verifyPreviewToken(cookieValue(setCookie), secret, now)).toEqual({
       slug: 'acme',
@@ -125,9 +126,9 @@ describe('checkAccess', () => {
   });
 
   it('allows a valid cookie, but not a revoked share-link cookie', async () => {
-    const team = `pf_preview=${tok('acme', 'u1')}`;
+    const team = `__Host-pf_preview=${tok('acme', 'u1')}`;
     expect(await checkAccess(preview, 'h', url('/'), team, deps())).toEqual({ action: 'allow' });
-    const share = `pf_preview=${tok('acme', 'share:l1')}`;
+    const share = `__Host-pf_preview=${tok('acme', 'share:l1')}`;
     expect(await checkAccess(preview, 'h', url('/'), share, deps())).toEqual({ action: 'allow' });
     const revoked = await checkAccess(
       preview,

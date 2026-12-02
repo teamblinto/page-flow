@@ -68,7 +68,9 @@ export async function handlePreviewBuild(
       await ctx.db
         .insert(deployments)
         .values({ projectId, versionId, path: rel, status: 'failed', error });
-      throw new Error(error);
+      // A retry would rebuild the same code; only infrastructure errors throw and so retry.
+      ctx.log.warn({ projectId, slug, number, exitCode }, 'preview build failed');
+      return;
     }
 
     const target = path.join(projectDir, String(number));

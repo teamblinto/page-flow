@@ -1,6 +1,14 @@
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { aiModels, assets, getProviderKeyInfo, messages, runs, type Db } from '@page-flow/db';
+import {
+  aiModels,
+  appendRunEvent,
+  assets,
+  getProviderKeyInfo,
+  messages,
+  runs,
+  type Db,
+} from '@page-flow/db';
 import {
   FIGMA_TOKEN_PROVIDER,
   figmaImportRunInputSchema,
@@ -58,6 +66,30 @@ export async function insertRun(
       authorId: userId,
     });
   return run!.id;
+}
+
+/**
+ * Enqueues the job of a run just committed as `queued`. If that fails the run is failed (as the worker
+ * fails one), so it does not hold runs_one_active_per_project_uq forever, and the error is rethrown.
+ */
+export async function enqueueRun(runId: string): Promise<void> {
+  try {
+    await enqueue(JOBS.run, { runId });
+  } catch (err) {
+    const db = getDb();
+    const message = 'the run could not be queued';
+    const failed = await db
+      .update(runs)
+      .set({ status: 'failed', error: message, finishedAt: new Date() })
+      .where(and(eq(runs.id, runId), eq(runs.status, 'queued')))
+      .returning({ id: runs.id });
+    if (failed.length) {
+      await appendRunEvent(db, runId, { type: 'error', message });
+      await appendRunEvent(db, runId, { type: 'status', status: 'failed' });
+      await appendRunEvent(db, runId, { type: 'done' });
+    }
+    throw err;
+  }
 }
 
 export const runBody = z.discriminatedUnion('kind', [
@@ -193,6 +225,6 @@ export async function startRun({
       ...retry,
     }),
   );
-  await enqueue(JOBS.run, { runId });
+  await enqueueRun(runId);
   return Response.json({ runId }, { status: 201 });
 }

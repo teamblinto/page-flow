@@ -159,7 +159,8 @@ describe('symlink-safe workspace reads and writes', () => {
   it('readResolvedText does not follow a final symlink planted after resolution', async ({
     skip,
   }) => {
-    if (!canSymlink) skip();
+    // O_NOFOLLOW is POSIX-only; the worker runs on Linux.
+    if (!canSymlink || process.platform === 'win32') skip();
     const target = path.join(base, 'outside/environ');
     await writeFile(target, 'API_KEY=x');
     const abs = path.join(root, 'src/swapped.css');
@@ -172,7 +173,8 @@ describe('symlink-safe workspace reads and writes', () => {
   });
 
   it('writeTracked does not write through a symlink planted after resolution', async ({ skip }) => {
-    if (!canSymlink) skip();
+    // O_NOFOLLOW is POSIX-only; the worker runs on Linux.
+    if (!canSymlink || process.platform === 'win32') skip();
     const target = path.join(base, 'outside/victim.tsx');
     await writeFile(target, 'original');
     const abs = path.join(root, 'src/victim.tsx');

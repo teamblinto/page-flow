@@ -241,7 +241,7 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
     expect(JSON.stringify(log.info.mock.calls)).not.toContain(SECRET);
   });
 
-  it('starts no follow-up when the generate run fails after writing its version', async () => {
+  it('still starts the follow-up when only queueing the preview build fails after the version', async () => {
     const { projectId, runId } = await setup(['Hero', null, null]);
     send.mockImplementation(async (job: string) => {
       if (job === JOBS.previewBuild) throw new Error('queue down');
@@ -250,11 +250,14 @@ describe.skipIf(!url)('D29g follow-up after generate', () => {
 
     await handleRun(ctx, { runId }, new AbortController().signal);
 
+    // The version is committed, so generate succeeds; the follow-up's own version queues a preview build.
     const all = await runsOf(projectId);
-    expect(all.map((r) => [r.kind, r.status])).toEqual([['generate', 'failed']]);
-    expect(send).not.toHaveBeenCalledWith(JOBS.run, expect.anything());
+    expect(all.map((r) => [r.kind, r.status])).toEqual([
+      ['generate', 'succeeded'],
+      ['edit', 'queued'],
+    ]);
     const [imp] = await db.select().from(figmaImports).where(eq(figmaImports.projectId, projectId));
-    expect(imp!.customRunId).toBeNull();
+    expect(send).toHaveBeenCalledWith(JOBS.run, { runId: imp!.customRunId });
   });
 
   it('queues nothing for a spec without an import or without custom sections', async () => {

@@ -53,6 +53,7 @@ describe('gateway security headers', () => {
   let port = 0;
   let upstreamPort = 0;
   let upstreamUp = true;
+  let upstreamHost: string | undefined;
 
   beforeAll(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'pf-gw-'));
@@ -62,7 +63,8 @@ describe('gateway security headers', () => {
       await symlink('1', path.join(dir, slug, 'current'));
     }
     // A hostile dev server that tries to loosen every header we set.
-    upstream = createServer((_req, res) => {
+    upstream = createServer((req, res) => {
+      upstreamHost = req.headers.host;
       res.writeHead(200, {
         'Content-Type': 'text/html',
         'Content-Security-Policy': "default-src * 'unsafe-inline'; frame-ancestors *",
@@ -105,6 +107,13 @@ describe('gateway security headers', () => {
     }
     expect(PREVIEW).not.toContain('unsafe-eval');
     expect(PREVIEW).toMatch(/script-src 'self'(;|$)/);
+  });
+
+  it('sends Vite a localhost Host while keeping dev headers', async () => {
+    const r = await get(port, 'acme.dev.example.com', '/', { cookie: cookie('acme', 'u1') });
+    expect(r.status).toBe(200);
+    expect(upstreamHost).toBe('localhost:5173');
+    expect(r.headers['content-security-policy']).toBe(DEV);
   });
 
   const cases: [string, () => Promise<Res>, number, string][] = [

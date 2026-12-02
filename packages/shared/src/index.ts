@@ -364,7 +364,8 @@ export function parsePreviewHost(
   return null;
 }
 
-export const PREVIEW_COOKIE = 'pf_preview';
+// __Host- forbids a Domain attribute, so code on one preview host cannot plant a cookie that shadows ours on another.
+export const PREVIEW_COOKIE = '__Host-pf_preview';
 export const PREVIEW_TOKEN_PARAM = 'pf_token';
 export const SHARE_TOKEN_PARAM = 'pf_share';
 
