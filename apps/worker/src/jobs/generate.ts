@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { and, desc, eq } from 'drizzle-orm';
-import { createVersion, pageSpecs, type runs } from '@page-flow/db';
+import { createVersion, pageSpecs, readFigmaImportBySpec, type runs } from '@page-flow/db';
 import { pageSpecSchema } from '@page-flow/shared';
 import { renderPage } from '../generate/render.js';
 import { loadCatalog } from '../kit/catalog.js';
@@ -40,7 +40,15 @@ export async function runGenerate(opts: {
 
   // loadCatalog checks kitVersion first, so it is a safe value to write into package.json.
   const catalog = await loadCatalog(kitVersion);
-  const page = await renderPage(spec.data, catalog).catch((err: unknown) => {
+  // D29g: the custom sections a Figma import translated from the design are written as they are; the follow-up edit
+  // run builds only those without code.
+  const imp = await readFigmaImportBySpec(ctx.db, run.projectId, row.id);
+  const custom = (imp?.customSections ?? []).flatMap((c) =>
+    c.code === undefined
+      ? []
+      : [{ index: c.index, after: c.insertAfter?.position ?? null, code: c.code }],
+  );
+  const page = await renderPage(spec.data, catalog, custom).catch((err: unknown) => {
     // Prettier and Zod put code frames and values after the first line; keep spec content out of run events.
     throw new Error(
       `Could not render the page: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`,

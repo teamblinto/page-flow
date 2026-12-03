@@ -466,10 +466,12 @@ describe('mapFigmaDesign', () => {
     });
   });
 
-  it('fails an all-custom frame after the outline call', async () => {
+  it('maps an all-custom frame to an empty spec after the outline call', async () => {
     const labels = ['custom', 'custom', 'custom'];
     const { vision, planner, done } = map(PORTFOLIO, [answer(outlineFor(labels))], []);
-    await expect(done).rejects.toThrow(FIGMA_IMPORT_MESSAGES.allCustom);
+    const { spec, mapping } = await done;
+    expect(spec.sections).toEqual([]);
+    expect(mapping.sections.map((s) => s.target)).toEqual(labels.map(() => ({ kind: 'custom' })));
     expect(vision.doGenerateCalls).toHaveLength(1);
     expect(planner.doGenerateCalls).toHaveLength(0);
   });
@@ -758,21 +760,22 @@ describe.skipIf(!url)('figma_import run', () => {
     expect(JSON.stringify(log.error.mock.calls)).not.toContain(SECRET);
   });
 
-  it('fails an all-custom frame with fixed text and no spec', async () => {
+  it('imports an all-custom frame with its section code for the follow-up', async () => {
     const { projectId, runId } = await newRun();
     const render = await renderAsset(projectId);
-    fake.fetchFigmaDesign.mockResolvedValue({ design: PORTFOLIO, render, images: {} });
+    const codes = { 0: 'export function CustomSection1() {}' };
+    fake.fetchFigmaDesign.mockResolvedValue({ design: PORTFOLIO, render, images: {}, codes });
     const model = new MockLanguageModelV4({
       doGenerate: [answer(outlineFor(['custom', 'custom', 'custom']))],
     });
     fake.resolveModel.mockResolvedValue({ record, model });
     await handleRun(ctx, { runId }, new AbortController().signal);
     const [r] = await db.select().from(runs).where(eq(runs.id, runId));
-    expect(r).toMatchObject({ status: 'failed', error: FIGMA_IMPORT_MESSAGES.allCustom });
-    expect(await db.select().from(pageSpecs).where(eq(pageSpecs.projectId, projectId))).toEqual([]);
-    expect(
-      await db.select().from(figmaImports).where(eq(figmaImports.projectId, projectId)),
-    ).toEqual([]);
+    expect(r).toMatchObject({ status: 'succeeded' });
+    const [imp] = await db.select().from(figmaImports).where(eq(figmaImports.projectId, projectId));
+    expect(imp!.customSections).toHaveLength(3);
+    expect(imp!.customSections[0]).toMatchObject({ index: 0, code: codes[0] });
+    expect(imp!.customSections[1]).not.toHaveProperty('code');
   });
 
   it('fails a design with more sections than the cap with fixed text', async () => {

@@ -285,6 +285,8 @@ export const figmaCustomSectionsSchema = z
       height: z.number().int().nonnegative(),
       texts: z.array(z.string().max(5_000)).max(200),
       images: z.array(assetPathSchema).max(FIGMA_LIMITS.maxImages),
+      /** The section translated from the design by codegen.ts; the follow-up writes it as is. */
+      code: z.string().max(200_000).optional(),
     }),
   )
   .max(FIGMA_LIMITS.maxSections)
@@ -325,7 +327,8 @@ export type SpecThemeToken = z.infer<typeof specThemeTokenSchema>;
 /** Stored in `page_specs.plan`. `theme` mirrors `ThemeTokens` (group → token) and only holds tokens the plan sets; the rest stay the kit's. */
 export const pageSpecSchema = z.strictObject({
   schemaVersion: z.literal(PAGE_SPEC_SCHEMA_VERSION),
-  sections: z.array(pageSpecSectionSchema).min(1).max(30),
+  // Empty when every section of a Figma import is custom (built by the follow-up run, D29g).
+  sections: z.array(pageSpecSectionSchema).max(30),
   theme: z
     .record(
       z.string().min(1).max(100),

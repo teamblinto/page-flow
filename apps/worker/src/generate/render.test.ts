@@ -182,7 +182,25 @@ describe('renderPage', () => {
     await expect(renderPage(bad({}, 'my-hero'), odd)).rejects.toThrow(/identifier/);
   });
 
+  it('writes Figma custom sections and places them around the kit sections (D29g)', async () => {
+    const code = 'export function CustomSection1() {\n  return <section />;\n}\n';
+    const files = await renderPage({ ...spec, sections: spec.sections.slice(0, 1) }, catalog, [
+      { index: 0, after: null, code },
+      { index: 2, after: 0, code: code.replace('1', '3') },
+    ]);
+    expect(files.get('src/sections/custom/CustomSection1.tsx')).toBe(code);
+    const app = files.get('src/App.tsx')!;
+    expect(app).toContain("import { CustomSection3 } from './sections/custom/CustomSection3';");
+    expect(app.indexOf('<CustomSection1 />')).toBeLessThan(app.indexOf('<Hero'));
+    expect(app.indexOf('<Hero')).toBeLessThan(app.indexOf('<CustomSection3 />'));
+    const allCustom = await renderPage({ ...spec, sections: [] }, catalog, [
+      { index: 0, after: null, code },
+    ]);
+    expect(allCustom.get('src/App.tsx')).not.toContain('@page-flow/lp-kit');
+    await expect(renderPage(spec, catalog, [{ index: 0, after: 9, code }])).rejects.toThrow();
+  });
+
   it('validates the spec', async () => {
-    await expect(renderPage({ ...spec, sections: [] }, catalog)).rejects.toThrow();
+    await expect(renderPage({ ...spec, schemaVersion: 2 } as never, catalog)).rejects.toThrow();
   });
 });

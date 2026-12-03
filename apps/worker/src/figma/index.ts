@@ -34,6 +34,8 @@ export type FetchFigmaDesignResult = {
   render: FigmaImageAsset | null;
   /** Image fills by Figma image ref (the keys of `design.images` with role `fill`); a ref that failed is absent. */
   images: Record<string, FigmaImageAsset>;
+  /** Each section translated to a TSX module by codegen.ts, by section index; a section that failed is absent. */
+  codes?: Record<number, string>;
 };
 
 /**

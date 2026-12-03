@@ -34,7 +34,8 @@ function node(nodeId: string): string {
 
 /** The only paths the client requests. */
 export const figmaPaths = {
-  nodes: (fileKey: string, nodeId: string) => `/v1/files/${key(fileKey)}/nodes?ids=${node(nodeId)}`,
+  nodes: (fileKey: string, nodeId: string) =>
+    `/v1/files/${key(fileKey)}/nodes?ids=${node(nodeId)}&geometry=paths`,
   renders: (fileKey: string, nodeId: string) =>
     `/v1/images/${key(fileKey)}?ids=${node(nodeId)}&format=png&scale=1`,
   imageFills: (fileKey: string) => `/v1/files/${key(fileKey)}/images`,

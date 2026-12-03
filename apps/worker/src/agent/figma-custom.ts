@@ -64,7 +64,9 @@ const assetUrl = (a: { processedHash: string | null; processedMime: string | nul
 /** The follow-up edit run's user message: the fixed instruction, then the custom sections as JSON. Null if none. */
 export async function customRunMessage(ctx: Ctx, imp: FigmaImportRow): Promise<string | null> {
   // Stored by the import run (figma_imports.custom_sections), so this never depends on the pruned figma_cache.
-  if (!imp.customSections.length) return null;
+  // Sections with code were written by generate (D29g); only the rest are built here.
+  const todo = imp.customSections.filter((s) => s.code === undefined);
+  if (!todo.length) return null;
   let render: string | null = null;
   if (imp.renderAssetId) {
     const [r] = await ctx.db
@@ -79,7 +81,7 @@ export async function customRunMessage(ctx: Ctx, imp: FigmaImportRow): Promise<s
       );
     render = r ? assetUrl(r) : null;
   }
-  const sections = imp.customSections.map((s) => {
+  const sections = todo.map((s) => {
     const component = customComponentName(s.index);
     return {
       index: s.index,

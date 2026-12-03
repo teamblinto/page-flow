@@ -23,7 +23,7 @@ import {
 import { abortableSleep, createFigmaClient, figmaPaths, type FigmaLog } from '../figma/client.js';
 import { allowedDownloadUrl, downloadImage } from '../figma/download.js';
 import { FigmaFetchError } from '../figma/errors.js';
-import { normalizeFigmaDesign } from '../figma/normalize.js';
+import { mainFrame, normalizeFigmaDesign } from '../figma/normalize.js';
 
 /** A URL Figma returned that the importer would refuse; carries only its hostname. */
 class RefusedHostError extends Error {
@@ -84,7 +84,6 @@ export async function smoke(opts: {
   const parsed = parseFigmaUrl(opts.url);
   if (!parsed) throw new FigmaFetchError('invalid_response');
   const fileKey = figmaApiFileKey(parsed);
-  const { nodeId } = parsed;
   const limits = { ...FIGMA_LIMITS };
   const client = createFigmaClient({
     token: opts.token,
@@ -100,12 +99,15 @@ export async function smoke(opts: {
   };
 
   const nodes = required(
-    await client.get('nodes', figmaPaths.nodes(fileKey, nodeId), figmaNodesResponseSchema, {
+    await client.get('nodes', figmaPaths.nodes(fileKey, parsed.nodeId), figmaNodesResponseSchema, {
       precheck: precheckNodes,
     }),
   );
-  const frame = nodes.nodes[nodeId]?.document;
-  if (!frame) throw new FigmaFetchError('not_found');
+  const selected = nodes.nodes[parsed.nodeId]?.document;
+  if (!selected) throw new FigmaFetchError('not_found');
+  const frame = selected.type === 'CANVAS' ? mainFrame(selected) : selected;
+  if (!frame) throw new FigmaFetchError('not_a_frame');
+  const nodeId = frame.id;
   const styles = await client.get('styles', figmaPaths.styles(fileKey), figmaStylesResponseSchema, {
     absentOn: [400, 403, 404],
   });

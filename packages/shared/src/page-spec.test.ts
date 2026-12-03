@@ -29,9 +29,11 @@ describe('pageSpecSchema', () => {
     const noProps = { ...spec, sections: [{ component: 'Hero' }] };
     expect(pageSpecSchema.safeParse(noProps).success).toBe(false);
   });
+  it('accepts no sections (an all-custom Figma import, D29g)', () => {
+    expect(pageSpecSchema.safeParse({ ...spec, sections: [] }).success).toBe(true);
+  });
   it.each([
     ['another schema version', { ...spec, schemaVersion: 2 }],
-    ['no sections', { ...spec, sections: [] }],
     ['an empty component name', { ...spec, sections: [{ component: '', props: {} }] }],
     ['an unknown key', { ...spec, extra: true }],
     ['a bare string token', { ...spec, theme: { color: { primary: '#000000' } } }],

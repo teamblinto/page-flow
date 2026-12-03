@@ -71,7 +71,9 @@ describe('Figma client', () => {
   });
 
   it('builds paths only from validated keys and ids', () => {
-    expect(figmaPaths.nodes('AbCdEf012345', '1:2')).toBe('/v1/files/AbCdEf012345/nodes?ids=1%3A2');
+    expect(figmaPaths.nodes('AbCdEf012345', '1:2')).toBe(
+      '/v1/files/AbCdEf012345/nodes?ids=1%3A2&geometry=paths',
+    );
     expect(figmaPaths.renders('AbCdEf012345', '1:2')).toBe(
       '/v1/images/AbCdEf012345?ids=1%3A2&format=png&scale=1',
     );

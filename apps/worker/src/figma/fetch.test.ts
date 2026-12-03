@@ -490,11 +490,15 @@ describe('fetchFigmaDesign', () => {
     expect(out.design.sections).toEqual(fx.expected.sections);
   });
 
-  it('refuses a page (CANVAS) link with fixed text, before any other call', async () => {
+  it('refuses a page (CANVAS) link without a frame with fixed text, before any other call', async () => {
     const fx = loadFigmaFixture('event');
-    (fx.answers.nodes.body as { nodes: Record<string, { document: { type: string } }> }).nodes[
-      fx.nodeId
-    ]!.document.type = 'CANVAS';
+    const doc = (
+      fx.answers.nodes.body as {
+        nodes: Record<string, { document: { type: string; children: object[] } }>;
+      }
+    ).nodes[fx.nodeId]!.document;
+    doc.type = 'CANVAS';
+    doc.children = [];
     const h = await harness(fx);
     const err = await run(h).catch((e: unknown) => e);
     expect((err as FigmaFetchError).code).toBe('not_a_frame');

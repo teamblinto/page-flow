@@ -170,7 +170,76 @@ export const figmaTypeStyleSchema = z.object({
   lineHeightPx: finite.optional(),
   letterSpacing: finite.optional(),
   textAlignHorizontal: z.string().max(32).optional(),
+  textCase: z.string().max(32).optional(),
+  textDecoration: z.string().max(32).optional(),
+  italic: z.boolean().optional(),
 });
+
+const enumish = z.string().max(64).optional();
+const num = finite.optional();
+/** Layout and paint fields the section code generator reads (codegen.ts); all optional, unknown values are ignored. */
+export const figmaLayoutSchema = z.object({
+  layoutMode: enumish,
+  layoutWrap: enumish,
+  layoutPositioning: enumish,
+  layoutSizingHorizontal: enumish,
+  layoutSizingVertical: enumish,
+  primaryAxisAlignItems: enumish,
+  counterAxisAlignItems: enumish,
+  paddingLeft: num,
+  paddingRight: num,
+  paddingTop: num,
+  paddingBottom: num,
+  itemSpacing: num,
+  counterAxisSpacing: num,
+  minWidth: num.nullable(),
+  maxWidth: num.nullable(),
+  minHeight: num.nullable(),
+  gridColumnCount: num,
+  gridRowGap: num,
+  gridColumnGap: num,
+  gridColumnsSizing: z.string().max(500).optional(),
+  gridColumnAnchorIndex: num,
+  gridRowAnchorIndex: num,
+  gridColumnSpan: num,
+  gridRowSpan: num,
+  strokes: z.array(figmaPaintSchema).max(100).optional(),
+  strokeWeight: num,
+  individualStrokeWeights: z
+    .object({ top: finite, right: finite, bottom: finite, left: finite })
+    .optional(),
+  strokeDashes: z.array(finite).max(16).optional(),
+  cornerRadius: num,
+  rectangleCornerRadii: z.array(finite).length(4).optional(),
+  effects: z
+    .array(
+      z.object({
+        type: z.string().max(64),
+        visible: z.boolean().optional(),
+        color: figmaColorSchema.optional(),
+        offset: z.object({ x: finite, y: finite }).optional(),
+        radius: num,
+        spread: num,
+      }),
+    )
+    .max(32)
+    .optional(),
+  opacity: unit.optional(),
+  clipsContent: z.boolean().optional(),
+  /** Radians, clockwise on screen; `size` is the unrotated size (the bounding box is the rotated one). */
+  rotation: num,
+  size: z.object({ x: finite, y: finite }).optional(),
+  /** Only with `geometry=paths` on the nodes call: SVG path data in the node's own coordinates. */
+  fillGeometry: z
+    .array(z.object({ path: z.string().max(100_000), windingRule: z.string().max(16).optional() }))
+    .max(50)
+    .optional(),
+  strokeGeometry: z
+    .array(z.object({ path: z.string().max(100_000), windingRule: z.string().max(16).optional() }))
+    .max(50)
+    .optional(),
+});
+export type FigmaLayout = z.infer<typeof figmaLayoutSchema>;
 
 export type FigmaNode = {
   id: string;
@@ -183,7 +252,7 @@ export type FigmaNode = {
   fills?: FigmaPaint[] | undefined;
   style?: z.infer<typeof figmaTypeStyleSchema> | undefined;
   styles?: Record<string, string> | undefined;
-};
+} & FigmaLayout;
 
 /** One node of the tree. Recursive; use it only behind `countFigmaNodes`, as `figmaNodesResponseSchema` does. */
 export const figmaNodeSchema: z.ZodType<FigmaNode> = z.object({
@@ -199,6 +268,7 @@ export const figmaNodeSchema: z.ZodType<FigmaNode> = z.object({
   fills: z.array(figmaPaintSchema).max(100).optional(),
   style: figmaTypeStyleSchema.optional(),
   styles: capRecord(z.string().max(64), z.string().max(256), 16).optional(),
+  ...figmaLayoutSchema.shape,
 });
 
 const figmaNodesInner = z.object({

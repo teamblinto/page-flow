@@ -173,7 +173,7 @@ export async function runFigmaImport(opts: {
     nodeId: design.nodeId,
     version: design.version,
     mapping,
-    customSections: figmaCustomSections(design, mapping, fetched.images),
+    customSections: figmaCustomSections(design, mapping, fetched.images, fetched.codes),
     renderAssetId: fetched.render?.assetId ?? null,
     createdBy: run.createdBy,
   }).catch(async (err: unknown) => {

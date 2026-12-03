@@ -31,7 +31,8 @@ import {
 } from './client.js';
 import { allowedDownloadUrl, downloadImage } from './download.js';
 import { FigmaFetchError } from './errors.js';
-import { normalizeFigmaDesign } from './normalize.js';
+import { sectionCode } from './codegen.js';
+import { mainFrame, normalizeFigmaDesign, selectSections } from './normalize.js';
 import { resolveFigmaToken, type TokenDeps } from './token.js';
 import type { FetchFigmaDesignResult, FigmaImageAsset } from './index.js';
 
@@ -143,8 +144,7 @@ async function run(
 ): Promise<FetchFigmaDesignResult> {
   const { projectId, userId, jobId } = opts;
   const fileKey = figmaApiFileKey(opts.url);
-  const nodeId = opts.url.nodeId;
-  if (!JOB_ID_RE.test(jobId) || !FILE_KEY_RE.test(fileKey) || !NODE_ID_RE.test(nodeId))
+  if (!JOB_ID_RE.test(jobId) || !FILE_KEY_RE.test(fileKey) || !NODE_ID_RE.test(opts.url.nodeId))
     throw new FigmaFetchError('invalid_response');
 
   const token = await resolveFigmaToken(userId, deps);
@@ -161,7 +161,7 @@ async function run(
   // the cache for every other answer.
   const nodes = await client.get(
     'nodes',
-    figmaPaths.nodes(fileKey, nodeId),
+    figmaPaths.nodes(fileKey, opts.url.nodeId),
     figmaNodesResponseSchema,
     {
       precheck: precheckNodes,
@@ -169,9 +169,12 @@ async function run(
   );
   if (!nodes) throw new FigmaFetchError('unavailable');
   const { version } = nodes;
-  const frame = nodes.nodes[nodeId]?.document;
-  if (!frame) throw new FigmaFetchError('not_found');
-  if (frame.type === 'CANVAS') throw new FigmaFetchError('not_a_frame');
+  const selected = nodes.nodes[opts.url.nodeId]?.document;
+  if (!selected) throw new FigmaFetchError('not_found');
+  // A page link (a pasted file URL is `node-id=0-1`) stands for its main frame; the tree already holds it.
+  const frame = selected.type === 'CANVAS' ? mainFrame(selected) : selected;
+  if (!frame || !NODE_ID_RE.test(frame.id)) throw new FigmaFetchError('not_a_frame');
+  const nodeId = frame.id;
   let cacheHits = 0;
 
   const cached = async <S extends z.ZodType>(
@@ -277,6 +280,38 @@ async function run(
     refetchFills: async () => (await fetchFills(client))?.meta.images ?? {},
   });
 
+  // D29g: every section as code, so a custom one is built from the design instead of guessed. A failure leaves the
+  // section without code (the follow-up then builds it from its texts) instead of failing the import.
+  const urls = Object.fromEntries(
+    Object.entries(images.fills).map(([ref, a]) => [ref, `/assets/${a.processedHash}.${a.ext}`]),
+  );
+  const nodesInOrder = selectSections(frame);
+  // The space between a section and the one above (or the frame top): wrapper padding and gaps that were read through.
+  const gapAbove = (i: number) => {
+    const b = nodesInOrder[i]?.absoluteBoundingBox;
+    const prev = i > 0 ? nodesInOrder[i - 1]!.absoluteBoundingBox : frame.absoluteBoundingBox;
+    if (!b || !prev) return 0;
+    return Math.max(0, i > 0 ? b.y - (prev.y + prev.height) : b.y - prev.y);
+  };
+  const at = (id: string) => nodesInOrder.findIndex((n) => n.id === id);
+  const codes: Record<number, string> = {};
+  for (const [i, s] of design.sections.entries()) {
+    const start = at(s.nodeId);
+    // The last section holds the merged trailing ones when the frame was over the cap.
+    const group =
+      i === design.sections.length - 1 ? nodesInOrder.slice(start) : [nodesInOrder[start]!];
+    try {
+      codes[s.index] = await sectionCode(group, {
+        component: `CustomSection${s.index + 1}`,
+        frameWidth: design.frame.width,
+        images: urls,
+        marginTop: gapAbove(start),
+      });
+    } catch (err) {
+      log.warn({ section: s.index, err: errName(err) }, 'figma section code failed');
+    }
+  }
+
   log.info(
     {
       projectId,
@@ -288,7 +323,7 @@ async function run(
     },
     'figma design fetched',
   );
-  return { design, render: images.render, images: images.fills };
+  return { design, render: images.render, images: images.fills, codes };
 }
 
 type Failure = 'expired' | 'failed' | 'not_allowed';

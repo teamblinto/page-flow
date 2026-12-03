@@ -38,7 +38,11 @@ function propValue(v: unknown): string {
   return `{${JSON.stringify(v)}}`;
 }
 
-function renderApp(spec: PageSpec, catalog: Catalog): string {
+/** A custom section translated from a Figma import (D29g): placed after the kit section at `after` (null = first). */
+export type CustomSectionFile = { index: number; after: number | null; code: string };
+const customName = (index: number) => `CustomSection${index + 1}`;
+
+function renderApp(spec: PageSpec, catalog: Catalog, custom: CustomSectionFile[]): string {
   const known = new Set(catalog.components.map((c) => c.name));
   const used = new Set<string>();
   const lines = spec.sections.map(({ component, props }, i) => {
@@ -59,11 +63,18 @@ function renderApp(spec: PageSpec, catalog: Catalog): string {
     return `<${component}${attrs.join('')} />`;
   });
   const imports = [...used].sort();
+  const at = (after: number | null) =>
+    custom.filter((c) => c.after === after).map((c) => `<${customName(c.index)} />`);
+  const body = [...at(null), ...lines.flatMap((l, i) => [l, ...at(i)])];
   return [
-    `import { ${imports.join(', ')} } from '${KIT_PACKAGE}';`,
+    // A Figma import whose sections are all custom has no kit section (D29g).
+    ...(imports.length ? [`import { ${imports.join(', ')} } from '${KIT_PACKAGE}';`] : []),
+    ...custom.map(
+      (c) => `import { ${customName(c.index)} } from './sections/custom/${customName(c.index)}';`,
+    ),
     '',
     'export default function App() {',
-    `  return (<>${lines.join('\n')}</>);`,
+    `  return (<>${body.join('\n')}</>);`,
     '}',
     '',
   ].join('\n');
@@ -90,13 +101,21 @@ function renderTheme(theme: PageSpec['theme']): string {
  * The generated project files (project-relative paths): the page and its Tailwind theme.
  * Same spec and catalogue always give the same bytes (D7).
  */
-export async function renderPage(spec: PageSpec, catalog: Catalog): Promise<Map<string, string>> {
+export async function renderPage(
+  spec: PageSpec,
+  catalog: Catalog,
+  custom: CustomSectionFile[] = [],
+): Promise<Map<string, string>> {
   const parsed = pageSpecSchema.safeParse(spec);
   if (!parsed.success) throw new Error(`invalid page spec\n${z.prettifyError(parsed.error)}`);
-  const app = renderApp(parsed.data, catalog);
+  for (const c of custom)
+    if (c.after !== null && (c.after < 0 || c.after >= parsed.data.sections.length))
+      throw new Error(`custom section ${c.index}: no kit section ${c.after}`);
+  const app = renderApp(parsed.data, catalog, custom);
   const theme = renderTheme(parsed.data.theme);
   return new Map([
     ['src/App.tsx', await format(app, { ...prettierOptions, parser: 'typescript' })],
     ['src/theme.css', await format(theme, { ...prettierOptions, parser: 'css' })],
+    ...custom.map((c) => [`src/sections/custom/${customName(c.index)}.tsx`, c.code] as const),
   ]);
 }

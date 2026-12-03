@@ -35,8 +35,6 @@ export const FIGMA_IMPORT_MESSAGES = {
   invalidInput: 'The Figma import input is invalid. Paste the frame URL again.',
   fetchFailed: 'The Figma design could not be fetched. Try again.',
   renderUnreadable: 'The frame render could not be read. Import the frame again.',
-  allCustom:
-    'No section of this frame matches a kit component; import a frame built from kit-like sections, or plan the page from a brief.',
   saveFailed: 'Saving the imported page spec failed.',
 } as const;
 
@@ -47,7 +45,7 @@ Rules:
 - Use only text found in the design. Never invent prices, numbers, testimonials or contact details.`;
 
 const OUTLINE_IMAGE = 'The image after the JSON is the whole frame. ';
-const OUTLINE_TASK = `For every entry of "sections" answer exactly one { index, target }: target is a component name from "components" (exactly as listed) when that component can show the section, otherwise "custom". Use every index exactly once.
+const OUTLINE_TASK = `For every entry of "sections" answer exactly one { index, target }: target is a component name from "components" (exactly as listed) only when that component shows everything the section shows (every form, field, list, card, icon and image) in the same arrangement; otherwise "custom", which is built from the design itself. When in doubt, answer "custom"; every section may be custom. Use every index exactly once.
 Map design colours onto theme tokens in "theme": token is a name from "colorTokens", color is one of "brandColors". At most 8. Leave theme empty if there are no design colours.`;
 
 const SECTION_TASK = `Write the props for one section of the page: the component in "component", filled from the design section in "section". Follow its props schema; "exampleProps" shows the shape. Use the section's texts. An image prop may only hold a path from "section.images". Never put colours in props.`;
@@ -98,6 +96,7 @@ export function figmaCustomSections(
   design: FigmaDesign,
   mapping: FigmaMapping,
   images: Record<string, FigmaImageAsset>,
+  codes: Record<number, string> = {},
 ): FigmaCustomSections {
   const out: FigmaCustomSections = [];
   let position = -1;
@@ -119,6 +118,7 @@ export function figmaCustomSections(
         .slice(0, CUSTOM_SECTION_LIMITS.texts)
         .map((t) => clip(t.characters, CUSTOM_SECTION_LIMITS.textChars)),
       images: sectionImages(design, m.index, images).slice(0, CUSTOM_SECTION_LIMITS.images),
+      ...(codes[m.index] !== undefined && { code: codes[m.index] }),
     });
   }
   return out;
@@ -291,8 +291,8 @@ export async function mapFigmaDesign(opts: {
   }));
   for (const { section, target } of ordered)
     await emit({ type: 'figma_section_mapped', index: section.index, target });
+  // All custom is fine: the spec then has no kit section and the follow-up run builds the whole page.
   const kitSections = ordered.filter((o) => o.target !== 'custom');
-  if (!kitSections.length) throw new Error(FIGMA_IMPORT_MESSAGES.allCustom);
 
   const allowed = new Set(design.sections.flatMap((s) => sectionImages(design, s.index, images)));
   const page = kitSections.map((o) => o.target);

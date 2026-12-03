@@ -76,9 +76,39 @@ function* walk(root: FigmaNode): Generator<FigmaNode> {
 const finitePositive = (v: number | undefined) =>
   v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined;
 
+const area = (n: FigmaNode) =>
+  (n.absoluteBoundingBox?.width ?? 0) * (n.absoluteBoundingBox?.height ?? 0);
+
+/**
+ * The frame a page (`CANVAS`) link stands for: the largest visible frame, component or instance on the page, looking
+ * inside `SECTION`s (a page often holds the landing frame next to a component sheet). Null when the page has none.
+ */
+export function mainFrame(page: FigmaNode): FigmaNode | null {
+  let best: FigmaNode | null = null;
+  const stack = [...(page.children ?? [])];
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (!visible(n)) continue;
+    if (n.type === 'SECTION') stack.push(...(n.children ?? []));
+    else if (
+      ['FRAME', 'COMPONENT', 'INSTANCE'].includes(n.type) &&
+      area(n) > (best ? area(best) : 0)
+    )
+      best = n;
+  }
+  return best;
+}
+
+const sectionKids = (n: FigmaNode) =>
+  (n.children ?? []).filter(
+    (c) => visible(c) && SECTION_TYPES.has(c.type) && c.absoluteBoundingBox,
+  );
+
 /**
  * The frame's sections: visible direct children of a container type with a box, in reading order (y, then x). A
- * frame whose only visible child is a container (a page wrapper) is read through it, as often as that holds.
+ * frame whose only visible child is a container (a page wrapper) is read through it, as often as that holds. A
+ * child holding at least half the page's height and two or more containers (a `main` between header and footer) is
+ * read through too, so its blocks become sections.
  */
 export function selectSections(frame: FigmaNode): FigmaNode[] {
   let root = frame;
@@ -87,8 +117,11 @@ export function selectSections(frame: FigmaNode): FigmaNode[] {
     if (kids.length !== 1 || !SECTION_TYPES.has(kids[0]!.type)) break;
     root = kids[0]!;
   }
-  return (root.children ?? [])
-    .filter((c) => visible(c) && SECTION_TYPES.has(c.type) && c.absoluteBoundingBox)
+  const half = (root.absoluteBoundingBox?.height ?? Infinity) / 2;
+  return sectionKids(root)
+    .flatMap((c) =>
+      c.absoluteBoundingBox!.height >= half && sectionKids(c).length >= 2 ? sectionKids(c) : [c],
+    )
     .map((c, i) => ({ c, i }))
     .sort(
       (a, b) =>
